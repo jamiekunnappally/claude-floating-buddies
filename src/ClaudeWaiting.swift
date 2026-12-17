@@ -1,0 +1,597 @@
+// Menu bar badge + floating mascot overlays for Claude Code sessions that are waiting on you.
+// Reads ~/.claude/waiting/*.json, written by waiting-hook.sh from Claude Code hooks.
+import AppKit
+
+struct Waiting {
+    let file: URL
+    let project: String
+    let kind: String      // input | permission | done
+    let message: String
+    let ts: Double
+    let since: Double     // when this session's entry first appeared; keeps bubble order stable
+    let request: String?  // set while a permission request is waiting for Allow/Deny
+    let detail: String?   // short summary of what the tool wants to do
+    var id: String { file.lastPathComponent }
+    var sessionId: String { file.deletingPathExtension().lastPathComponent }
+}
+
+let claudeOrange = NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1)
+
+// Sprite colors. Each session gets one and keeps it; the first is Claude orange.
+func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
+let palette: [(name: String, color: NSColor)] = [
+    ("Orange", claudeOrange), ("Blue", rgb(0.33, 0.55, 0.88)), ("Green", rgb(0.35, 0.68, 0.40)),
+    ("Purple", rgb(0.60, 0.45, 0.85)), ("Pink", rgb(0.90, 0.45, 0.65)), ("Teal", rgb(0.20, 0.65, 0.68)),
+    ("Yellow", rgb(0.88, 0.70, 0.20)), ("Red", rgb(0.85, 0.30, 0.30)), ("Gray", rgb(0.55, 0.58, 0.62)),
+    ("Brown", rgb(0.62, 0.45, 0.32)),
+]
+
+func openClaudeApp() {
+    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
+        NSWorkspace.shared.openApplication(at: url, configuration: .init())
+    }
+}
+
+// MARK: - Pixel mascot
+
+final class MascotView: NSView {
+    // X = body, E = eye, . = empty. 13 wide x 10 tall; top rows leave room for a raised hand.
+    static let body = [
+        "..XXXXXXXX...",
+        "XXXEXXXXEXXX.",
+        "XXXXXXXXXXXX.",
+        "..XXXXXXXX...",
+        "..XXXXXXXX...",
+        "..X.X..X.X...",
+        "..X.X..X.X...",
+    ]
+    // Resting: arms out at the sides.
+    static let resting = [".............", ".............", "..XXXXXXXX..."] + body
+    // Working: hunched over a keyboard (K/k = keys), hands tapping alternately.
+    static let typingTop = [
+        ".............",
+        ".............",
+        "..XXXXXXXX...",
+        "..XEXXXXEX...",
+        "..XXXXXXXX...",
+        ".XXXXXXXXXX..",
+    ]
+    static let keyboard = ["KkKkKkKkKkKK.", "KKKKKKKKKKKK.", "............."]
+    static let typingA = typingTop + [".XXXXXXXXX..."] + keyboard   // left hand down
+    static let typingB = typingTop + ["..XXXXXXXXX.."] + keyboard   // right hand down
+    // Hand up: right arm goes up from the elbow; the hand rocks between two frames to wave.
+    static let raisedA = ["..........XX.", "...........X.", "..XXXXXXXX.X."] + raisedBody
+    static let raisedB = ["...........XX", "...........X.", "..XXXXXXXX.X."] + raisedBody
+    static let raisedBody = [
+        "..XXXXXXXX...",
+        "XXXEXXXXEXXX.",
+        "XXXXXXXXXX...",   // right arm stub gone: it's the one in the air
+        "..XXXXXXXX...",
+        "..XXXXXXXX...",
+        "..X.X..X.X...",
+        "..X.X..X.X...",
+    ]
+    static let px: CGFloat = 3
+    static let size = NSSize(width: 13 * px, height: 10 * px + 2)
+
+    var phase: CGFloat = 0
+    var kind = "input"
+    var blink = false
+    var color = claudeOrange
+
+    override func draw(_ dirtyRect: NSRect) {
+        let px = MascotView.px
+        let grid: [String]
+        switch kind {
+        case "done": grid = MascotView.resting
+        case "working": grid = sin(phase * 1.6) > 0 ? MascotView.typingA : MascotView.typingB
+        default: grid = sin(phase * 0.6) > 0 ? MascotView.raisedA : MascotView.raisedB
+        }
+        for (y, row) in grid.enumerated() {
+            for (x, c) in row.enumerated() where c != "." {
+                switch c {
+                case "E": (blink ? color : NSColor.black).setFill()
+                case "K": NSColor(white: 0.35, alpha: 1).setFill()
+                case "k": NSColor(white: 0.6, alpha: 1).setFill()
+                default: color.setFill()
+                }
+                NSRect(x: CGFloat(x) * px, y: bounds.height - CGFloat(y + 1) * px - 1,
+                       width: px, height: px).fill()
+            }
+        }
+    }
+}
+
+// MARK: - One floating agent bubble
+
+final class AgentView: NSView {
+    static let plainHeight: CGFloat = 56
+    static let buttonsHeight: CGFloat = 90
+
+    let mascot = MascotView(frame: NSRect(origin: .zero, size: MascotView.size))
+    let title = NSTextField(labelWithString: "")
+    let status = NSTextField(labelWithString: "")
+    let body = NSTextField(labelWithString: "")
+    let close = NSButton(title: "×", target: nil, action: nil)
+    let allow = NSButton(title: "Allow", target: nil, action: nil)
+    let deny = NSButton(title: "Deny", target: nil, action: nil)
+    var kind = "input" {
+        didSet {
+            mascot.kind = kind
+            applyTint()
+        }
+    }
+    var tint = claudeOrange { didSet { applyTint() } }
+    func applyTint() {
+        mascot.color = tint
+        mascot.needsDisplay = true
+        status.textColor = (kind == "done" || kind == "working") ? .secondaryLabelColor : tint
+        allow.bezelColor = tint
+        needsDisplay = true
+    }
+    var onRightClick: (NSEvent) -> Void = { _ in }
+    var request: String?            // permission request this bubble can answer
+    var onClick: () -> Void = {}
+    var onClose: () -> Void = {}
+    var onDecision: (String) -> Void = { _ in }
+    var showButtons: Bool { request != nil && kind == "permission" }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addSubview(mascot)
+
+        title.font = .boldSystemFont(ofSize: 12)
+        title.lineBreakMode = .byTruncatingMiddle   // long folder names keep their start and end
+        addSubview(title)
+
+        status.font = .systemFont(ofSize: 11, weight: .semibold)
+        status.alignment = .right
+        addSubview(status)
+
+        body.font = .systemFont(ofSize: 11)
+        body.textColor = .secondaryLabelColor
+        body.lineBreakMode = .byTruncatingTail
+        addSubview(body)
+
+        close.isBordered = false
+        close.font = .systemFont(ofSize: 13)
+        close.contentTintColor = .tertiaryLabelColor
+        close.target = self
+        close.action = #selector(closeTapped)
+        addSubview(close)
+
+        for (b, sel) in [(allow, #selector(allowTapped)), (deny, #selector(denyTapped))] {
+            b.bezelStyle = .rounded
+            b.controlSize = .small
+            b.font = .systemFont(ofSize: 11, weight: .medium)
+            b.target = self
+            b.action = sel
+            addSubview(b)
+        }
+        allow.keyEquivalent = ""
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        status.sizeToFit()
+        let sw = status.frame.width
+        for v in [title, body, close] as [NSView] { v.isHidden = !expanded }
+        if !expanded {
+            // Pill: just the mascot and its status.
+            mascot.frame.origin = NSPoint(x: 9, y: (h - MascotView.size.height) / 2)
+            status.frame = NSRect(x: 54, y: (h - 16) / 2, width: sw, height: 16)
+            allow.isHidden = true; deny.isHidden = true
+            return
+        }
+        mascot.frame.origin = NSPoint(x: 9, y: h - AgentView.plainHeight / 2 - MascotView.size.height / 2)
+        status.frame = NSRect(x: w - 26 - sw, y: h - 26, width: sw, height: 16)
+        title.frame = NSRect(x: 56, y: h - 26, width: w - 26 - sw - 6 - 56, height: 16)
+        body.frame = NSRect(x: 56, y: h - 45, width: w - 66, height: 15)
+        close.frame = NSRect(x: w - 22, y: h - 22, width: 16, height: 16)
+        allow.isHidden = !showButtons
+        deny.isHidden = !showButtons
+        deny.frame = NSRect(x: w - 12 - 72, y: 10, width: 72, height: 24)
+        allow.frame = NSRect(x: w - 12 - 72 - 8 - 72, y: 10, width: 72, height: 24)
+    }
+
+    func resetButtons() { allow.isEnabled = true; deny.isEnabled = true }
+
+    // Size this bubble wants: a small pill, or the full card while hovered.
+    static let pillHeight: CGFloat = 44
+    var wantedSize: NSSize {
+        if !expanded {
+            let sw = status.attributedStringValue.size().width
+            return NSSize(width: ceil(54 + sw + 16), height: AgentView.pillHeight)
+        }
+        return NSSize(width: AgentPanel.width, height: showButtons ? AgentView.buttonsHeight : AgentView.plainHeight)
+    }
+
+    // Unfurl on hover. Collapsing waits a moment so the bubble doesn't flicker as it resizes.
+    var expanded = false
+    var onHover: (Bool) -> Void = { _ in }
+    var collapseWork: DispatchWorkItem?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+    override func mouseEntered(with event: NSEvent) {
+        collapseWork?.cancel()
+        if !expanded { onHover(true) }
+    }
+    override func mouseExited(with event: NSEvent) {
+        let work = DispatchWorkItem { [weak self] in self?.onHover(false) }
+        collapseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        let radius = min(14, r.height / 2)
+        let path = NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
+        NSColor.windowBackgroundColor.withAlphaComponent(0.97).setFill()
+        path.fill()
+        let calm = kind == "done" || kind == "working"
+        (calm ? NSColor.separatorColor : tint).setStroke()
+        path.lineWidth = calm ? 1 : 2
+        path.stroke()
+    }
+
+    // Buttons get their clicks; everywhere else counts as "open Claude".
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        for b in [close, allow, deny] where !b.isHidden && b.frame.contains(local) { return b }
+        return bounds.contains(local) ? self : nil
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { onRightClick(event) } else { onClick() }
+    }
+    override func rightMouseDown(with event: NSEvent) { onRightClick(event) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    @objc func closeTapped() { onClose() }
+    @objc func allowTapped() { decide("allow") }
+    @objc func denyTapped() { decide("deny") }
+    func decide(_ d: String) {
+        allow.isEnabled = false; deny.isEnabled = false
+        body.stringValue = d == "allow" ? "Allowed, sending to Claude…" : "Denied, sending to Claude…"
+        onDecision(d)
+    }
+}
+
+final class AgentPanel: NSPanel {
+    static let width: CGFloat = 340
+    let view: AgentView
+
+    init() {
+        let frame = NSRect(x: 0, y: 0, width: AgentPanel.width, height: AgentView.plainHeight)
+        view = AgentView(frame: frame)
+        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        isMovableByWindowBackground = false
+        hidesOnDeactivate = false
+        contentView = view
+    }
+    override var canBecomeKey: Bool { false }
+
+    var wantedSize: NSSize { view.wantedSize }
+}
+
+// MARK: - App
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/waiting")
+    var lastCount = -1
+    var panels: [String: AgentPanel] = [:]
+    var order: [String] = []
+    var tick: CGFloat = 0
+    var overlaysOn: Bool {
+        get { UserDefaults.standard.object(forKey: "overlays") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "overlays") }
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        refresh()
+        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.refresh() }
+        Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.animate() }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in self?.layoutPanels() }
+    }
+
+    func load() -> [Waiting] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        let now = Date().timeIntervalSince1970
+        var out: [Waiting] = []
+        for f in files where f.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: f),
+                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            let ts = (j["ts"] as? Double) ?? 0
+            if now - ts > 12 * 3600 { try? FileManager.default.removeItem(at: f); continue } // stale
+            let cwd = (j["cwd"] as? String) ?? ""
+            out.append(Waiting(file: f,
+                               project: cwd.isEmpty ? "session" : (cwd as NSString).lastPathComponent,
+                               kind: (j["kind"] as? String) ?? "input",
+                               message: (j["message"] as? String) ?? "",
+                               ts: ts,
+                               since: (j["since"] as? Double) ?? ts,
+                               request: j["request"] as? String,
+                               detail: j["detail"] as? String))
+        }
+        return out.sorted { $0.since < $1.since }
+    }
+
+    var workingOn: Bool {
+        get { UserDefaults.standard.object(forKey: "working") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "working") }
+    }
+
+    func refresh() {
+        let w = load()
+        updateBadge(w.filter { $0.kind != "working" })   // badge counts only sessions that need you
+        updatePanels(overlaysOn ? w.filter { workingOn || $0.kind != "working" } : [])
+    }
+
+    func updateBadge(_ w: [Waiting]) {
+        guard w.count != lastCount, let button = item.button else { return }
+        lastCount = w.count
+        let needsInput = w.contains { $0.kind != "done" }
+        let symbol = w.isEmpty ? "sparkle" : (needsInput ? "exclamationmark.bubble.fill" : "checkmark.bubble.fill")
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "Claude sessions waiting")
+        img?.isTemplate = true
+        button.image = img
+        button.imagePosition = .imageLeading
+        button.title = w.isEmpty ? "" : " \(w.count)"
+        button.contentTintColor = needsInput ? .systemOrange : nil
+    }
+
+    // MARK: overlays
+
+    func updatePanels(_ w: [Waiting]) {
+        let ids = Set(w.map(\.id))
+        var changed = false
+        for (id, p) in panels where !ids.contains(id) {
+            p.orderOut(nil); panels[id] = nil; changed = true
+        }
+        for s in w {
+            let p: AgentPanel
+            if let existing = panels[s.id] { p = existing } else {
+                p = AgentPanel()
+                let file = s.file
+                p.view.onClick = { openClaudeApp() }
+                p.view.onClose = { [weak self] in try? FileManager.default.removeItem(at: file); self?.refresh() }
+                let sid = s.sessionId
+                p.view.onDecision = { [weak self, weak p] d in
+                    guard let self, let req = p?.view.request else { return }
+                    self.answer(session: sid, request: req, decision: d)
+                }
+                p.view.tint = palette[colorIndex(for: sid)].color
+                p.view.onRightClick = { [weak self, weak p] event in
+                    guard let self, let p else { return }
+                    self.showColorMenu(for: sid, event: event, in: p.view)
+                }
+                p.view.onHover = { [weak self, weak p] on in
+                    p?.view.expanded = on
+                    p?.view.needsLayout = true
+                    self?.layoutPanels()
+                }
+                panels[s.id] = p
+                changed = true
+            }
+            let label = ["done": "Done", "permission": "Needs permission", "working": "Working"][s.kind] ?? "Needs you"
+            p.view.title.stringValue = s.project
+            if p.view.status.stringValue != label { p.view.status.stringValue = label; p.view.needsLayout = true; changed = true }
+            let newRequest = s.kind == "permission" ? s.request : nil
+            if p.view.request != newRequest || p.view.kind != s.kind {
+                let before = p.wantedSize
+                p.view.request = newRequest
+                p.view.kind = s.kind
+                p.view.resetButtons()
+                p.view.needsLayout = true
+                if p.wantedSize != before { changed = true }
+                // Only overwrite the text when the state changes, so "sending…" stays until the hook answers.
+                p.view.body.stringValue = s.message
+            }
+            if p.view.allow.isEnabled {
+                if let tool = s.message.components(separatedBy: "use ").last, s.kind == "permission", let d = s.detail {
+                    p.view.body.stringValue = "\(tool): \(d)"
+                } else {
+                    p.view.body.stringValue = s.message
+                }
+            }
+        }
+        if changed { order = w.map(\.id); layoutPanels() }
+    }
+
+    // MARK: colors
+
+    var colorMap: [String: Int] {
+        get { UserDefaults.standard.dictionary(forKey: "colors") as? [String: Int] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "colors") }
+    }
+
+    func colorIndex(for session: String) -> Int {
+        if let i = colorMap[session], palette.indices.contains(i) { return i }
+        // New session: the color used least by the bubbles on screen, earliest in the list on ties.
+        let inUse = panels.keys.compactMap { colorMap[($0 as NSString).deletingPathExtension] }
+        let pick = palette.indices.min { a, b in
+            let ca = inUse.filter { $0 == a }.count, cb = inUse.filter { $0 == b }.count
+            return ca != cb ? ca < cb : a < b
+        } ?? 0
+        var m = colorMap
+        m[session] = pick
+        if m.count > 500 { m = m.filter { k, _ in panels.keys.contains("\(k).json") || k == session } }
+        colorMap = m
+        return pick
+    }
+
+    func showColorMenu(for session: String, event: NSEvent, in view: NSView) {
+        let menu = NSMenu()
+        let current = colorIndex(for: session)
+        for (i, c) in palette.enumerated() {
+            let mi = NSMenuItem(title: c.name, action: #selector(pickColor(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = [session, i] as [Any]
+            mi.state = i == current ? .on : .off
+            let sw = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
+                c.color.setFill(); NSBezierPath(ovalIn: r).fill(); return true
+            }
+            mi.image = sw
+            menu.addItem(mi)
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    @objc func pickColor(_ sender: NSMenuItem) {
+        guard let info = sender.representedObject as? [Any], let session = info[0] as? String, let i = info[1] as? Int else { return }
+        var m = colorMap
+        m[session] = i
+        colorMap = m
+        if let p = panels["\(session).json"] { p.view.tint = palette[i].color }
+    }
+
+    func answer(session: String, request: String, decision: String) {
+        let url = dir.appendingPathComponent("\(session).answer")
+        let data = try? JSONSerialization.data(withJSONObject: ["request": request, "decision": decision])
+        try? data?.write(to: url, options: .atomic)
+    }
+
+    func layoutPanels() {
+        guard let screen = NSScreen.main else { return }
+        let vf = screen.visibleFrame
+        var y = vf.minY + 16
+        for id in order {
+            guard let p = panels[id] else { continue }
+            let size = p.wantedSize
+            let frame = NSRect(x: vf.maxX - size.width - 16, y: y, width: size.width, height: size.height)
+            y += frame.height + 8
+            if !p.isVisible {
+                p.alphaValue = 0
+                p.setFrame(frame.offsetBy(dx: 40, dy: 0), display: false)
+                p.orderFrontRegardless()
+            }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.25
+                p.animator().setFrame(frame, display: true)
+                p.animator().alphaValue = 1
+            }
+        }
+    }
+
+    func animate() {
+        guard !panels.isEmpty else { return }
+        tick += 1
+        for (i, p) in panels.values.enumerated() {
+            let m = p.view.mascot
+            m.phase = tick * 0.35 + CGFloat(i)          // offset so they don't hop in sync
+            m.blink = Int(tick + CGFloat(i * 17)) % 70 < 2  // occasional blink
+            m.needsDisplay = true
+        }
+    }
+
+    // MARK: menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let w = load()
+        if w.isEmpty {
+            menu.addItem(withTitle: "No sessions waiting", action: nil, keyEquivalent: "")
+        } else {
+            let now = Date().timeIntervalSince1970
+            for s in w {
+                let icon = ["done": "✓", "permission": "🔐", "working": "⌨️"][s.kind] ?? "💬"
+                let mins = Int((now - s.ts) / 60)
+                let age = mins < 1 ? "just now" : "\(mins)m ago"
+                let mi = NSMenuItem(title: "\(icon)  \(s.project) — \(s.message)  (\(age))",
+                                    action: #selector(openClaude), keyEquivalent: "")
+                mi.target = self
+                menu.addItem(mi)
+            }
+            menu.addItem(.separator())
+            let clear = NSMenuItem(title: "Clear all", action: #selector(clearAll), keyEquivalent: "")
+            clear.target = self
+            menu.addItem(clear)
+        }
+        menu.addItem(.separator())
+        let toggle = NSMenuItem(title: "Show floating agents", action: #selector(toggleOverlays), keyEquivalent: "")
+        toggle.target = self
+        toggle.state = overlaysOn ? .on : .off
+        menu.addItem(toggle)
+        let wt = NSMenuItem(title: "Show working agents", action: #selector(toggleWorking), keyEquivalent: "")
+        wt.target = self
+        wt.state = workingOn ? .on : .off
+        menu.addItem(wt)
+        let open = NSMenuItem(title: "Open Claude", action: #selector(openClaude), keyEquivalent: "o")
+        open.target = self
+        menu.addItem(open)
+        menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+    }
+
+    @objc func openClaude() { openClaudeApp() }
+    @objc func toggleOverlays() { overlaysOn.toggle(); refresh() }
+    @objc func toggleWorking() { workingOn.toggle(); refresh() }
+    @objc func clearAll() {
+        for s in load() { try? FileManager.default.removeItem(at: s.file) }
+        lastCount = -1
+        refresh()
+    }
+}
+
+// Hidden test mode: ClaudeWaiting --snapshot out.png renders sample bubbles to a PNG and exits.
+if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
+    // (title, body, kind, request)
+    let samples: [(String, String, String, String?)] = [
+        ("api-server · Working", "Working… (last: Bash)", "working", nil),
+        ("docs-site · Done", "Finished, waiting for you", "done", nil),
+        ("web-app · Needs permission", "Bash: Run the unit tests", "permission", "r1"),
+        ("data-pipeline-nightly-2026-q4 · Needs you", "Claude is asking you a question", "input", nil)]
+    // Pills as they sit on screen, plus the permission bubble unfurled as if hovered.
+    var views = samples.enumerated().map { (n, smp) -> AgentView in
+        let v = AgentView(frame: .zero)
+        let parts = smp.0.components(separatedBy: " · ")
+        v.title.stringValue = parts[0]; v.status.stringValue = parts.count > 1 ? parts[1] : ""
+        v.body.stringValue = smp.1; v.kind = smp.2; v.request = smp.3
+        v.mascot.phase = n % 2 == 0 ? 1 : -1
+        v.tint = palette[[1, 2, 0, 3][n % 4]].color
+        return v
+    }
+    let hovered = AgentView(frame: .zero)
+    hovered.title.stringValue = "web-app"; hovered.status.stringValue = "Needs permission"
+    hovered.body.stringValue = "Bash: Run the unit tests"; hovered.kind = "permission"; hovered.request = "r1"
+    hovered.expanded = true; hovered.mascot.phase = 1
+    views.append(hovered)
+    let total = views.reduce(12) { $0 + $1.wantedSize.height + 8 } + 14
+    let canvas = NSView(frame: NSRect(x: 0, y: 0, width: AgentPanel.width + 20, height: total))
+    canvas.wantsLayer = true
+    canvas.layer?.backgroundColor = NSColor(white: 0.85, alpha: 1).cgColor
+    var y: CGFloat = 10
+    for (n, v) in views.enumerated() {
+        if n == views.count - 1 { y += 14 }   // gap before the hovered example
+        let sz = v.wantedSize
+        v.frame = NSRect(x: canvas.bounds.width - 10 - sz.width, y: y, width: sz.width, height: sz.height)
+        y += sz.height + 8
+        canvas.addSubview(v)
+        v.layoutSubtreeIfNeeded()
+    }
+    let rep = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds)!
+    canvas.cacheDisplay(in: canvas.bounds, to: rep)
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    exit(0)
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
