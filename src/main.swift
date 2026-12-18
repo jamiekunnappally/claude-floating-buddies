@@ -217,6 +217,7 @@ final class AgentView: NSView {
     var request: String?            // permission request this bubble can answer
     var host: String?               // desktop session to open on click
     var termApp: String?            // or, for a terminal session, the app to bring to the front
+    var folder = "session"          // the session's folder name, for renaming
     var onClick: () -> Void = {}
     var onClose: () -> Void = {}
     var onDecision: (String) -> Void = { _ in }
@@ -535,9 +536,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 changed = true
             }
             let label = ["done": "Done", "permission": "Needs permission", "working": "Working"][s.kind] ?? "Needs you"
-            p.view.title.stringValue = s.project
+            p.view.title.stringValue = displayName(session: s.sessionId, project: s.project)
             p.view.host = s.host
             p.view.termApp = s.termApp
+            p.view.folder = s.project
             if p.view.status.stringValue != label { p.view.status.stringValue = label; p.view.needsLayout = true; changed = true }
             let newRequest = s.kind == "permission" ? s.request : nil
             if p.view.request != newRequest || p.view.kind != s.kind {
@@ -585,6 +587,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func showBubbleMenu(for session: String, event: NSEvent, in view: NSView) {
         let menu = NSMenu()
+        let project = panels["\(session).json"].map { ($0.view.folder) } ?? "session"
+        let rename = NSMenuItem(title: "Rename…", action: #selector(renameBuddy(_:)), keyEquivalent: "")
+        rename.target = self
+        rename.representedObject = [session, project]
+        menu.addItem(rename)
+        menu.addItem(.separator())
         let current = colorIndex(for: session)
         for (i, c) in palette.enumerated() {
             let mi = NSMenuItem(title: c.name, action: #selector(pickColor(_:)), keyEquivalent: "")
@@ -698,22 +706,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "officeName") }
     }
 
-    @objc func renameOffice() {
+    // Asks for a name. Returns nil on Cancel, or the trimmed name (possibly empty), at most 24 characters.
+    func askForName(title: String, info: String, current: String, placeholder: String) -> String? {
         let alert = NSAlert()
-        alert.messageText = "Rename the office"
-        alert.informativeText = "This name goes on the sign. Leave it empty to go back to \"\(Office.defaultName)\"."
+        alert.messageText = title
+        alert.informativeText = info
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = officeName
-        field.placeholderString = Office.defaultName
+        field.stringValue = current
+        field.placeholderString = placeholder
         alert.accessoryView = field
         alert.addButton(withTitle: "Rename")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = String(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Office.maxNameLength))
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return String(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Office.maxNameLength))
+    }
+
+    @objc func renameOffice() {
+        guard let name = askForName(title: "Rename the office",
+                                    info: "This name goes on the sign. Leave it empty to go back to \"\(Office.defaultName)\".",
+                                    current: officeName, placeholder: Office.defaultName) else { return }
         officeName = name.isEmpty ? Office.defaultName : name
         layoutPanels()
+    }
+
+    // MARK: buddy names
+
+    // Names you've given buddies: session id -> name. Like colors, a name lasts as long as the session.
+    var buddyNames: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "names") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "names") }
+    }
+
+    // "Name · folder" for a named buddy, otherwise just the folder.
+    func displayName(session: String, project: String) -> String {
+        guard let n = buddyNames[session], !n.isEmpty else { return project }
+        return "\(n) · \(project)"
+    }
+
+    @objc func renameBuddy(_ sender: NSMenuItem) {
+        guard let info = sender.representedObject as? [String], info.count == 2 else { return }
+        let (session, project) = (info[0], info[1])
+        guard let name = askForName(title: "Rename this buddy",
+                                    info: "Shown with the folder name (\(project)) when you hover. Leave it empty to remove the name.",
+                                    current: buddyNames[session] ?? "", placeholder: project) else { return }
+        var names = buddyNames
+        names[session] = name.isEmpty ? nil : name
+        if names.count > 500 { names = names.filter { k, _ in panels.keys.contains("\(k).json") } }
+        buddyNames = names
+        refresh()
     }
 
     // A dragged bubble counts as dropped on the office if any part of it touches the building, or comes within 30 points.
@@ -861,7 +903,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let icon = ["done": "✓", "permission": "🔐", "working": "⌨️"][s.kind] ?? "💬"
                 let mins = Int((now - s.ts) / 60)
                 let age = mins < 1 ? "just now" : "\(mins)m ago"
-                let mi = NSMenuItem(title: "\(icon)  \(s.project) — \(s.message)  (\(age))",
+                let mi = NSMenuItem(title: "\(icon)  \(displayName(session: s.sessionId, project: s.project)) — \(s.message)  (\(age))",
                                     action: #selector(openItem(_:)), keyEquivalent: "")
                 mi.target = self
                 mi.representedObject = [s.host ?? "", s.termApp ?? ""]

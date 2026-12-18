@@ -106,7 +106,7 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
         bar.orientation = .horizontal
         bar.spacing = 8
 
-        addColumns(sessionsTable, [("color", "", 18), ("status", "Status", 120), ("folder", "Folder", 170),
+        addColumns(sessionsTable, [("color", "", 18), ("status", "Status", 120), ("folder", "Buddy", 170),
                                    ("detail", "What's happening", 230), ("for", "For", 60), ("last", "Last activity", 125)])
         sessionsTable.target = self
         sessionsTable.doubleAction = #selector(openSelected)
@@ -223,7 +223,7 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
         let r = rows[i]
         events = allEvents.filter { $0.session == r.session }.reversed()
         historyTable.reloadData()
-        historyLabel.stringValue = "History: \(folderName(r.cwd))"
+        historyLabel.stringValue = "History: \(app?.displayName(session: r.session, project: folderName(r.cwd)) ?? folderName(r.cwd))"
         openButton.isEnabled = r.kind != "ended"
     }
 
@@ -260,7 +260,7 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
                 text = statusLabels[r.kind] ?? r.kind
                 if r.kind == "input" || r.kind == "permission" { color = .systemOrange }
                 if r.kind == "ended" { color = .secondaryLabelColor }
-            case "folder": text = folderName(r.cwd)
+            case "folder": text = app?.displayName(session: r.session, project: folderName(r.cwd)) ?? folderName(r.cwd)
             case "detail": text = r.message; color = .secondaryLabelColor
             case "for": text = r.stateSince.map { shortDuration(now - $0) } ?? ""
             case "last": text = shortDuration(now - r.last) + " ago"; color = .secondaryLabelColor
