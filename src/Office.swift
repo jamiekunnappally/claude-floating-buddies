@@ -10,12 +10,24 @@ enum Office {
     static let minWidth: CGFloat = 130
     static let emptyHeight: CGFloat = 34  // room for one bubble when the office is empty
     static let closedSize = NSSize(width: 96, height: 82)   // closed: a plain little building, bubbles hidden inside
+    static let defaultName = "Buddies"
+    static let maxNameLength = 24
+
+    // The sign on the roof. You can rename the office; the sign shows the name in capitals.
+    static func sign(_ name: String) -> NSAttributedString {
+        NSAttributedString(string: name.uppercased(), attributes: [
+            .font: NSFont.systemFont(ofSize: 9, weight: .heavy), .foregroundColor: NSColor.white, .kern: 1.5])
+    }
+    // Width the building needs so the sign fits on the roof (the roof is 14 points narrower on each side at the top).
+    static func signWidth(_ name: String) -> CGFloat { ceil(sign(name).size().width) + 44 }
 
     // Where the building and each bubble go, given the building's bottom-right corner.
     // pillWidths: each bubble's width when not unfurled, so the building doesn't jump when you hover.
-    static func layout(anchor: NSPoint, sizes: [NSSize], pillWidths: [CGFloat], closed: Bool = false) -> (office: NSRect, bubbles: [NSRect]) {
+    static func layout(anchor: NSPoint, sizes: [NSSize], pillWidths: [CGFloat], closed: Bool = false,
+                       name: String = defaultName) -> (office: NSRect, bubbles: [NSRect]) {
         if closed {
-            return (NSRect(x: anchor.x - closedSize.width, y: anchor.y, width: closedSize.width, height: closedSize.height), [])
+            let w = max(closedSize.width, signWidth(name))
+            return (NSRect(x: anchor.x - w, y: anchor.y, width: w, height: closedSize.height), [])
         }
         var y = anchor.y + ground
         var frames: [NSRect] = []
@@ -24,7 +36,7 @@ enum Office {
             y += s.height + gap
         }
         let inner = sizes.isEmpty ? emptyHeight : y - gap - anchor.y - ground
-        let width = max(minWidth, (pillWidths.max() ?? 0) + 2 * pad)
+        let width = max(minWidth, (pillWidths.max() ?? 0) + 2 * pad, signWidth(name))
         let height = ground + inner + pad + roof
         return (NSRect(x: anchor.x - width, y: anchor.y, width: width, height: height), frames)
     }
@@ -38,6 +50,7 @@ final class OfficeView: NSView {
     var onRightClick: (NSEvent) -> Void = { _ in }
     var onDoorClick: () -> Void = {}
     var onRoofClick: () -> Void = {}
+    var name = Office.defaultName { didSet { needsDisplay = true } }
     // Closed: drawn as a plain building, with a lit window in each buddy's color and a count of those that need you.
     var closed = false { didSet { needsDisplay = true } }
     var windowColors: [NSColor] = [] { didSet { needsDisplay = true } }
@@ -100,8 +113,7 @@ final class OfficeView: NSView {
         brick.setFill(); r.fill()
         if closed { drawWindows(walls) }
         // Sign.
-        let sign = NSAttributedString(string: "BUDDIES", attributes: [
-            .font: NSFont.systemFont(ofSize: 9, weight: .heavy), .foregroundColor: NSColor.white, .kern: 1.5])
+        let sign = Office.sign(name)
         let ss = sign.size()
         sign.draw(at: NSPoint(x: (w - ss.width) / 2, y: h - roof + (roof - ss.height) / 2))
         // Sliding doors in the middle of the ground floor. On hover each door slides out to its own side,

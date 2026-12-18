@@ -675,6 +675,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.autoenablesItems = false
             menu.addItem(back)
             menu.addItem(self.allInOfficeItem())
+            menu.addItem(.separator())
+            let rename = NSMenuItem(title: "Rename the office…", action: #selector(self.renameOffice), keyEquivalent: "")
+            rename.target = self
+            menu.addItem(rename)
             NSMenu.popUpContextMenu(menu, with: event, for: o.view)
         }
         return o
@@ -688,6 +692,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "officeClosed") }
     }
     @objc func toggleOffice() { officeClosed.toggle(); layoutPanels() }
+
+    var officeName: String {
+        get { UserDefaults.standard.string(forKey: "officeName") ?? Office.defaultName }
+        set { UserDefaults.standard.set(newValue, forKey: "officeName") }
+    }
+
+    @objc func renameOffice() {
+        let alert = NSAlert()
+        alert.messageText = "Rename the office"
+        alert.informativeText = "This name goes on the sign. Leave it empty to go back to \"\(Office.defaultName)\"."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = officeName
+        field.placeholderString = Office.defaultName
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = String(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Office.maxNameLength))
+        officeName = name.isEmpty ? Office.defaultName : name
+        layoutPanels()
+    }
 
     // A dragged bubble counts as dropped on the office if any part of it touches the building, or comes within 30 points.
     func overOffice(_ bubble: NSRect) -> Bool {
@@ -720,9 +747,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             let closed = officeClosed
             office.view.closed = closed
+            let name = officeName
+            office.view.name = name
             office.view.windowColors = inside.map { panels[$0]!.view.tint }
             office.view.needsYou = inside.filter { ["input", "permission"].contains(panels[$0]!.view.kind) }.count
-            var (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed)
+            var (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name)
             if !office.view.isDragging {
                 // Keep the whole building on screen.
                 let a = area(at: anchor, fallback: screen)
@@ -730,7 +759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let dy = min(max(frame.minY, a.minY), max(a.minY, a.maxY - frame.height)) - frame.minY
                 if dx != 0 || dy != 0 {
                     anchor.x += dx; anchor.y += dy
-                    (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed)
+                    (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name)
                 }
                 if !office.isVisible {
                     office.alphaValue = 0
@@ -857,6 +886,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             home.target = self
             menu.addItem(home)
         }
+        let rename = NSMenuItem(title: "Rename the office…", action: #selector(renameOffice), keyEquivalent: "")
+        rename.target = self
+        menu.addItem(rename)
         let toggle = NSMenuItem(title: "Show floating buddies", action: #selector(toggleOverlays), keyEquivalent: "")
         toggle.target = self
         toggle.state = overlaysOn ? .on : .off

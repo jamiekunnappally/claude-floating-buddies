@@ -61,7 +61,7 @@ This removes the app, the hook script, the login item, and only this project's h
 - Drag a bubble out of the office to move it on its own. It stays where you put it, even after a restart. To put it back, drag it onto the office. The office lights up when it will go inside.
 - Hover over the office door and it slides open. Click it to call every bubble back inside.
 - Click the office roof to close the office. It shrinks to a small building that hides the bubbles inside, with a lit window in each bubble's color and a red badge counting the ones that need you. Click the roof again to open it.
-- Right-click a bubble to change its color or put it back in the office. Right-click the office to put it back in the corner.
+- Right-click a bubble to change its color or put it back in the office. Right-click the office to put it back in the corner or rename it. The name goes on the sign, up to 24 characters.
 - New bubbles always start in the office.
 - Click **×** to dismiss a bubble. It shows when you hover.
 - Click **Allow** or **Deny** to answer a permission request. The buttons show when you hover.
