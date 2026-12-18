@@ -619,7 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func allInOfficeItem() -> NSMenuItem {
         let pins = self.pins
         let anyOut = panels.keys.contains { pins[($0 as NSString).deletingPathExtension] != nil }
-        let item = NSMenuItem(title: "Put all agents in the office", action: #selector(unpinAll), keyEquivalent: "")
+        let item = NSMenuItem(title: "Put all buddies in the office", action: #selector(unpinAll), keyEquivalent: "")
         item.target = self
         item.isEnabled = anyOut
         if !anyOut { item.action = nil }
@@ -839,7 +839,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dash = NSMenuItem(title: "Dashboard…", action: #selector(showDashboard), keyEquivalent: "d")
         dash.target = self
         menu.addItem(dash)
-        let new = NSMenuItem(title: "New Agent…", action: #selector(newAgent), keyEquivalent: "n")
+        let new = NSMenuItem(title: "New Buddy…", action: #selector(newAgent), keyEquivalent: "n")
         new.target = self
         menu.addItem(new)
         menu.addItem(.separator())
@@ -849,11 +849,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             home.target = self
             menu.addItem(home)
         }
-        let toggle = NSMenuItem(title: "Show floating agents", action: #selector(toggleOverlays), keyEquivalent: "")
+        let toggle = NSMenuItem(title: "Show floating buddies", action: #selector(toggleOverlays), keyEquivalent: "")
         toggle.target = self
         toggle.state = overlaysOn ? .on : .off
         menu.addItem(toggle)
-        let wt = NSMenuItem(title: "Show working agents", action: #selector(toggleWorking), keyEquivalent: "")
+        let wt = NSMenuItem(title: "Show working buddies", action: #selector(toggleWorking), keyEquivalent: "")
         wt.target = self
         wt.state = workingOn ? .on : .off
         menu.addItem(wt)

@@ -1,5 +1,5 @@
 // Dashboard window: every session from the last day with its status, plus each session's history,
-// and a "New Agent" sheet that opens a new Claude session in a folder with a task filled in.
+// and a "New Buddy" sheet that opens a new Claude session in a folder with a task filled in.
 import AppKit
 
 struct HistoryEvent {
@@ -74,7 +74,7 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
         self.app = app
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
                            styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        win.title = "Claude Agents"
+        win.title = "Claude Buddies"
         win.minSize = NSSize(width: 620, height: 400)
         win.isReleasedWhenClosed = false
         super.init(window: win)
@@ -89,7 +89,7 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
     func build() {
         guard let content = window?.contentView else { return }
 
-        let newButton = NSButton(title: "New Agent…", target: self, action: #selector(newAgent))
+        let newButton = NSButton(title: "New Buddy…", target: self, action: #selector(newAgent))
         newButton.bezelStyle = .rounded
         newButton.keyEquivalent = "n"
         newButton.keyEquivalentModifierMask = .command
@@ -325,7 +325,7 @@ final class NewAgentSheet: NSWindowController {
 
     func build() {
         guard let content = window?.contentView else { return }
-        let heading = NSTextField(labelWithString: "New Agent")
+        let heading = NSTextField(labelWithString: "New Buddy")
         heading.font = .boldSystemFont(ofSize: 14)
         let note = NSTextField(wrappingLabelWithString: "Opens a new Claude session in this folder with your task filled in.")
         note.textColor = .secondaryLabelColor

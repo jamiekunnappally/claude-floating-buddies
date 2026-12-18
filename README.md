@@ -17,7 +17,7 @@ Bubbles stay small and sit together in a little office building. Hover over one 
 
 You can answer permission requests from the bubble. You don't have to switch back to Claude.
 
-There is also a menu bar icon that counts the sessions that need you, a dashboard of every session from the last day, and a button to start a new agent.
+There is also a menu bar icon that counts the sessions that need you, a dashboard of every session from the last day, and a button to start a new buddy.
 
 Not made by or affiliated with Anthropic.
 
@@ -65,15 +65,15 @@ This removes the app, the hook script, the login item, and only this project's h
 - New bubbles always start in the office.
 - Click **×** to dismiss a bubble. It shows when you hover.
 - Click **Allow** or **Deny** to answer a permission request. The buttons show when you hover.
-- Use the menu bar icon to see all sessions, clear them, put all agents in the office, or turn off the bubbles or the working bubbles.
+- Use the menu bar icon to see all sessions, clear them, put all buddies in the office, or turn off the bubbles or the working bubbles.
 
 ### Dashboard
 
 Choose **Dashboard…** from the menu bar icon. It lists every session from the last 24 hours, with what it's doing and how long it has been in that state. Sessions that need you are at the top. Select a session to see its history. Double-click it, or click **Open Session**, to go to it.
 
-### Start a new agent
+### Start a new buddy
 
-Click **New Agent…** in the dashboard or the menu bar. Pick a folder, type the task, and click **Start**. A new session opens in the Claude app with your task filled in. Press send in Claude to start it.
+Click **New Buddy…** in the dashboard or the menu bar. Pick a folder, type the task, and click **Start**. A new session opens in the Claude app with your task filled in. Press send in Claude to start it.
 
 The folder list shows the folders your sessions used this week. Choose **Choose a folder…** for any other.
 
@@ -97,7 +97,7 @@ When you click Allow or Deny, the app writes your answer to a file. The waiting 
 
 Everything stays on your Mac. The app makes no network requests.
 
-The state files hold the folder name, Claude's notification text, tool names, and a short summary of what a tool asks to do (a Bash command or its description, or a file name). Your prompts are never saved. Session files older than 12 hours are deleted. History older than 7 days is deleted. The task you type in **New Agent** goes only to the Claude app, and is not saved.
+The state files hold the folder name, Claude's notification text, tool names, and a short summary of what a tool asks to do (a Bash command or its description, or a file name). Your prompts are never saved. Session files older than 12 hours are deleted. History older than 7 days is deleted. The task you type in **New Buddy** goes only to the Claude app, and is not saved.
 
 ## Limitations
 
@@ -105,7 +105,7 @@ The state files hold the folder name, Claude's notification text, tool names, an
 - You can't type replies, answer Claude's questions, or approve plans from a bubble. Claude Code has no supported way for an outside app to do that. These bubbles raise a hand but have no buttons.
 - The office starts on your main display. You can drag it, or any bubble, to another display.
 - The dashboard can't stop a session or send it a message. Do that in Claude.
-- New Agent fills in the task, but you press send in Claude.
+- New Buddy fills in the task, but you press send in Claude.
 
 ## Troubleshooting
 
