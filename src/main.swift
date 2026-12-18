@@ -541,7 +541,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if self.overOffice(f) {
                         pins[sid] = nil            // dropped on the office: back inside
                     } else {
-                        pins[sid] = [f.maxX, f.minY]   // remember the bottom-right corner, so unfurling grows left and up
+                        // Remember the corner nearest the screen edge, so the bubble unfurls toward the middle:
+                        // on the left half, its bottom-left corner [x, y, 1]; on the right half, its bottom-right corner [x, y].
+                        let a = self.area(at: NSPoint(x: f.midX, y: f.midY), fallback: NSScreen.main ?? NSScreen.screens[0])
+                        pins[sid] = f.midX < a.midX ? [f.minX, f.minY, 1] : [f.maxX, f.minY]
                     }
                     if pins.count > 500 { pins = pins.filter { k, _ in self.panels.keys.contains("\(k).json") } }
                     self.pins = pins
@@ -715,11 +718,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         o.view.onRightClick = { [weak self, weak o] event in
             guard let self, let o else { return }
             let menu = NSMenu()
-            let back = NSMenuItem(title: "Put the office back in the corner", action: #selector(self.resetOffice), keyEquivalent: "")
+            let back = NSMenuItem(title: "Send the office home", action: #selector(self.resetOffice), keyEquivalent: "")
             back.target = self
             back.isEnabled = self.officeAnchor != nil
             menu.autoenablesItems = false
             menu.addItem(back)
+            menu.addItem(self.homeMenuItem())
             menu.addItem(self.allInOfficeItem())
             if self.officeWidth != nil {
                 let narrow = NSMenuItem(title: "Make the office narrow again", action: #selector(self.resetOfficeWidth), keyEquivalent: "")
@@ -747,6 +751,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }()
 
     @objc func resetOffice() { officeAnchor = nil; layoutPanels() }
+
+    // The office's home: a corner of the main display. New installs start bottom right.
+    static let homeCorners = [("Bottom right", "bottom-right"), ("Bottom left", "bottom-left"),
+                              ("Top right", "top-right"), ("Top left", "top-left")]
+    var officeHome: String {
+        get { let v = UserDefaults.standard.string(forKey: "officeHome") ?? ""
+              return AppDelegate.homeCorners.contains { $0.1 == v } ? v : "bottom-right" }
+        set { UserDefaults.standard.set(newValue, forKey: "officeHome") }
+    }
+    // The main display (the one with the menu bar), minus the menu bar and Dock.
+    var homeArea: NSRect { (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame ?? .zero }
+
+    func homeMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Home corner", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        for (title, value) in AppDelegate.homeCorners {
+            let c = NSMenuItem(title: title, action: #selector(pickHome(_:)), keyEquivalent: "")
+            c.target = self
+            c.representedObject = value
+            c.state = officeHome == value ? .on : .off
+            sub.addItem(c)
+        }
+        item.submenu = sub
+        return item
+    }
+    // Picking a corner also sends the office there.
+    @objc func pickHome(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String else { return }
+        officeHome = value
+        officeAnchor = nil
+        layoutPanels()
+    }
 
     // Closed office: the buddies inside are hidden, and the building shows a window for each.
     var officeClosed: Bool {
@@ -844,7 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let screen = NSScreen.main else { return }
         let pins = self.pins
         let ids = order.filter { panels[$0] != nil }
-        let isOut = { (id: String) in pins[(id as NSString).deletingPathExtension]?.count == 2 }
+        let isOut = { (id: String) in (pins[(id as NSString).deletingPathExtension]?.count ?? 0) >= 2 }
         let inside = ids.filter { !isOut($0) }
 
         // The office and the bubbles sitting in it.
@@ -868,9 +904,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else if office.view.isDragging {
                 anchor = NSPoint(x: office.frame.maxX, y: office.frame.minY)
             } else {
-                let vf = screen.visibleFrame
-                anchor = officeAnchor ?? NSPoint(x: vf.maxX - 16, y: vf.minY + 16)
+                anchor = officeAnchor ?? NSPoint(x: homeArea.maxX - 16, y: homeArea.minY + 16)
             }
+            let atHome = officeAnchor == nil && resizing == nil && !office.view.isDragging
             office.view.closed = closed
             office.view.name = name
             office.view.style = officeStyle
@@ -878,6 +914,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             office.view.needsYou = inside.filter { ["input", "permission"].contains(panels[$0]!.view.kind) }.count
             var (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name,
                                                 widthAtLeast: officeW)
+            if atHome && officeHome != "bottom-right" {
+                // Home in another corner: line the building up 16 points from that corner's edges.
+                let a = homeArea
+                if officeHome.hasSuffix("left") { anchor.x += (a.minX + 16) - frame.minX }
+                if officeHome.hasPrefix("top") { anchor.y += (a.maxY - 16) - frame.maxY }
+                (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name,
+                                                widthAtLeast: officeW)
+            }
             if !office.view.isDragging {
                 // Keep the whole building on screen (not while you're resizing it, so the wall stays under the pointer).
                 let a = area(at: anchor, fallback: screen)
@@ -906,6 +950,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if closed {
                 for id in inside { tuckAway(panels[id]!) }
             } else {
+                // Open toward the middle of the screen: on the left half, line bubbles up on the left wall so they open right.
+                let openRight = frame.midX < area(at: NSPoint(x: frame.midX, y: frame.midY), fallback: screen).midX
+                if openRight {
+                    frames = Office.layout(anchor: NSPoint(x: frame.maxX, y: frame.minY), sizes: sizes, pillWidths: pills,
+                                           closed: closed, name: name, widthAtLeast: frame.width, openRight: true).bubbles
+                }
                 for (id, f) in zip(inside, frames) { place(panels[id]!, f, animated: animated) }
             }
         }
@@ -916,7 +966,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let pin = pins[(id as NSString).deletingPathExtension]!
             let corner = NSPoint(x: pin[0], y: pin[1])
             let a = area(at: corner, fallback: screen)
-            var frame = NSRect(x: corner.x - size.width, y: corner.y, width: size.width, height: size.height)
+            let fromLeft = pin.count > 2 && pin[2] == 1
+            var frame = NSRect(x: fromLeft ? corner.x : corner.x - size.width, y: corner.y, width: size.width, height: size.height)
             frame.origin.x = min(max(frame.minX, a.minX), a.maxX - size.width)
             frame.origin.y = min(max(frame.minY, a.minY), a.maxY - size.height)
             place(p, frame, animated: animated)
@@ -1009,10 +1060,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(allInOfficeItem())
         if officeAnchor != nil {
-            let home = NSMenuItem(title: "Put the office back in the corner", action: #selector(resetOffice), keyEquivalent: "")
+            let home = NSMenuItem(title: "Send the office home", action: #selector(resetOffice), keyEquivalent: "")
             home.target = self
             menu.addItem(home)
         }
+        menu.addItem(homeMenuItem())
         let rename = NSMenuItem(title: "Rename the office…", action: #selector(renameOffice), keyEquivalent: "")
         rename.target = self
         menu.addItem(rename)

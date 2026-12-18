@@ -30,20 +30,23 @@ enum Office {
         max(minWidth, (pillWidths.max() ?? 0) + 2 * pad, signWidth(name))
     }
 
+    // openRight: line the bubbles up on the left wall so they unfurl to the right (for an office on the left of the screen).
     static func layout(anchor: NSPoint, sizes: [NSSize], pillWidths: [CGFloat], closed: Bool = false,
-                       name: String = defaultName, widthAtLeast: CGFloat = 0) -> (office: NSRect, bubbles: [NSRect]) {
+                       name: String = defaultName, widthAtLeast: CGFloat = 0,
+                       openRight: Bool = false) -> (office: NSRect, bubbles: [NSRect]) {
         if closed {
             let w = max(closedSize.width, signWidth(name))
             return (NSRect(x: anchor.x - w, y: anchor.y, width: w, height: closedSize.height), [])
         }
+        let width = max(autoWidth(pillWidths: pillWidths, name: name), widthAtLeast)
         var y = anchor.y + ground
         var frames: [NSRect] = []
         for s in sizes {
-            frames.append(NSRect(x: anchor.x - pad - s.width, y: y, width: s.width, height: s.height))
+            let x = openRight ? anchor.x - width + pad : anchor.x - pad - s.width
+            frames.append(NSRect(x: x, y: y, width: s.width, height: s.height))
             y += s.height + gap
         }
         let inner = sizes.isEmpty ? emptyHeight : y - gap - anchor.y - ground
-        let width = max(autoWidth(pillWidths: pillWidths, name: name), widthAtLeast)
         let height = ground + inner + pad + roof
         return (NSRect(x: anchor.x - width, y: anchor.y, width: width, height: height), frames)
     }
