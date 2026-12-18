@@ -30,14 +30,32 @@ write() { # $1 kind, $2 message; optional env REQ (request id) and DETAIL
   [ "$1" = "$prev_kind" ] && state_since=$prev_state_since
   printf '%s' "$input" | jq -c --arg kind "$1" --arg msg "$2" --argjson ts "$now" --argjson since "$since" \
     --argjson state_since "$state_since" \
-    --arg req "${REQ:-}" --arg detail "${DETAIL:-}" --arg host "${CLAUDE_CODE_HOST_SESSION_ID:-}" \
+    --arg req "${REQ:-}" --arg detail "${DETAIL:-}" --arg host "${CLAUDE_CODE_HOST_SESSION_ID:-}" --arg app "$term_app" \
     '{session_id, cwd: (.cwd // ""), kind: $kind, message: $msg, ts: $ts, since: $since, state_since: $state_since}
      + (if $host != "" then {host_session: $host} else {} end)
+     + (if $app != "" then {term_app: $app} else {} end)
      + (if $req != "" then {request: $req} else {} end)
      + (if $detail != "" then {detail: $detail} else {} end)' > "$file.tmp" && mv "$file.tmp" "$file"
   jq -c '{ts, session_id, cwd, kind, message} + (if .host_session then {host_session} else {} end)
+         + (if .term_app then {term_app} else {} end)
          + (if .detail then {detail} else {} end)' "$file" >> "$history"
 }
+
+# Terminal sessions: which app they run in (Terminal, iTerm, VS Code, ...), so a click can bring it to the front.
+term_app=""
+if [ -z "${CLAUDE_CODE_HOST_SESSION_ID:-}" ]; then
+  term_app="${__CFBundleIdentifier:-}"
+  if [ -z "$term_app" ]; then
+    case "${TERM_PROGRAM:-}" in
+      Apple_Terminal) term_app=com.apple.Terminal ;;
+      iTerm.app) term_app=com.googlecode.iterm2 ;;
+      vscode) term_app=com.microsoft.VSCode ;;
+      ghostty) term_app=com.mitchellh.ghostty ;;
+      WezTerm) term_app=com.github.wez.wezterm ;;
+      WarpTerminal) term_app=dev.warp.Warp-Stable ;;
+    esac
+  fi
+fi
 
 WAIT_SECS=${BUBBLE_WAIT_SECS:-60}   # how long a permission bubble waits for Allow/Deny before falling back to the app's prompt
 

@@ -56,7 +56,7 @@ This removes the app, the hook script, the login item, and only this project's h
 ## Using it
 
 - Hover over a bubble to see the folder name and the full message.
-- Click a bubble to open that session in the Claude app. For terminal sessions, it brings Claude to the front.
+- Click a bubble to open that session in the Claude app. For terminal sessions, it brings the terminal app the session runs in (Terminal, iTerm, VS Code and others) to the front. It can't pick the exact tab or window.
 - Drag the office to move all the bubbles in it at once.
 - Drag a bubble out of the office to move it on its own. It stays where you put it, even after a restart. To put it back, drag it onto the office. The office lights up when it will go inside.
 - Hover over the office door and it slides open. Click it to call every bubble back inside.

@@ -14,6 +14,7 @@ struct Waiting {
     let host: String?     // the desktop app's session id (local_...), if the session runs there
     let stateSince: Double  // when the session entered its current state
     var cwd: String = ""
+    var termApp: String? = nil  // terminal sessions: the bundle id of the app they run in
     var id: String { file.lastPathComponent }
     var sessionId: String { file.deletingPathExtension().lastPathComponent }
 }
@@ -30,10 +31,14 @@ let palette: [(name: String, color: NSColor)] = [
 ]
 
 // Opens the session in the Claude desktop app when we know its id, otherwise just brings Claude forward.
-func openSession(_ host: String?) {
+// Desktop sessions open in the Claude app. Terminal sessions bring their terminal app to the front.
+func openSession(_ host: String?, app: String? = nil) {
     if let host, host.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil,
        let url = URL(string: "claude://code/continue?session=\(host)") {
         NSWorkspace.shared.open(url)
+    } else if let app, app.range(of: "^[A-Za-z0-9.-]{1,128}$", options: .regularExpression) != nil,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
+        NSWorkspace.shared.openApplication(at: url, configuration: .init())
     } else {
         openClaudeApp()
     }
@@ -211,6 +216,7 @@ final class AgentView: NSView {
     var onRightClick: (NSEvent) -> Void = { _ in }
     var request: String?            // permission request this bubble can answer
     var host: String?               // desktop session to open on click
+    var termApp: String?            // or, for a terminal session, the app to bring to the front
     var onClick: () -> Void = {}
     var onClose: () -> Void = {}
     var onDecision: (String) -> Void = { _ in }
@@ -448,7 +454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                detail: j["detail"] as? String,
                                host: j["host_session"] as? String,
                                stateSince: (j["state_since"] as? Double) ?? ts,
-                               cwd: cwd))
+                               cwd: cwd,
+                               termApp: j["term_app"] as? String))
         }
         return out.sorted { $0.since < $1.since }
     }
@@ -490,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let existing = panels[s.id] { p = existing } else {
                 p = AgentPanel()
                 let file = s.file
-                p.view.onClick = { [weak p] in openSession(p?.view.host) }
+                p.view.onClick = { [weak p] in openSession(p?.view.host, app: p?.view.termApp) }
                 p.view.onClose = { [weak self] in try? FileManager.default.removeItem(at: file); self?.refresh() }
                 let sid = s.sessionId
                 p.view.onDecision = { [weak self, weak p] d in
@@ -530,6 +537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let label = ["done": "Done", "permission": "Needs permission", "working": "Working"][s.kind] ?? "Needs you"
             p.view.title.stringValue = s.project
             p.view.host = s.host
+            p.view.termApp = s.termApp
             if p.view.status.stringValue != label { p.view.status.stringValue = label; p.view.needsLayout = true; changed = true }
             let newRequest = s.kind == "permission" ? s.request : nil
             if p.view.request != newRequest || p.view.kind != s.kind {
@@ -827,7 +835,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let mi = NSMenuItem(title: "\(icon)  \(s.project) — \(s.message)  (\(age))",
                                     action: #selector(openItem(_:)), keyEquivalent: "")
                 mi.target = self
-                mi.representedObject = s.host
+                mi.representedObject = [s.host ?? "", s.termApp ?? ""]
                 menu.addItem(mi)
             }
             menu.addItem(.separator())
@@ -864,7 +872,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openClaude() { openClaudeApp() }
-    @objc func openItem(_ sender: NSMenuItem) { openSession(sender.representedObject as? String) }
+    @objc func openItem(_ sender: NSMenuItem) {
+        let target = sender.representedObject as? [String] ?? []
+        openSession(target.first.flatMap { $0.isEmpty ? nil : $0 }, app: target.last.flatMap { $0.isEmpty ? nil : $0 })
+    }
     @objc func toggleOverlays() { overlaysOn.toggle(); refresh() }
     @objc func toggleWorking() { workingOn.toggle(); refresh() }
     @objc func clearAll() {

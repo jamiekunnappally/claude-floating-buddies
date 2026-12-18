@@ -9,6 +9,7 @@ struct HistoryEvent {
     let kind: String
     let message: String
     let host: String?
+    var app: String? = nil
 }
 
 struct SessionRow {
@@ -19,6 +20,7 @@ struct SessionRow {
     var stateSince: Double?
     var last: Double
     var host: String?
+    var app: String? = nil
 }
 
 let statusLabels = ["input": "Needs you", "permission": "Needs permission", "working": "Working",
@@ -32,7 +34,7 @@ func loadHistory(_ dir: URL, since: Double) -> [HistoryEvent] {
         guard let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               let ts = j["ts"] as? Double, ts >= since, let sid = j["session_id"] as? String else { return nil }
         return HistoryEvent(ts: ts, session: sid, cwd: (j["cwd"] as? String) ?? "", kind: (j["kind"] as? String) ?? "",
-                            message: (j["message"] as? String) ?? "", host: j["host_session"] as? String)
+                            message: (j["message"] as? String) ?? "", host: j["host_session"] as? String, app: j["term_app"] as? String)
     }
 }
 
@@ -183,11 +185,12 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
             r.kind = e.kind; r.message = e.message; r.last = e.ts
             if !e.cwd.isEmpty { r.cwd = e.cwd }
             if e.host != nil { r.host = e.host }
+            if e.app != nil { r.app = e.app }
             bySession[e.session] = r
         }
         for w in app.load() {
             bySession[w.sessionId] = SessionRow(session: w.sessionId, cwd: w.cwd, kind: w.kind, message: w.message,
-                                                stateSince: w.stateSince, last: w.ts, host: w.host)
+                                                stateSince: w.stateSince, last: w.ts, host: w.host, app: w.termApp)
         }
         // Sessions with no live state file that didn't end cleanly are shown as ended.
         let live = Set(app.load().map(\.sessionId))
@@ -283,7 +286,7 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
     @objc func openSelected() {
         let i = sessionsTable.selectedRow
         guard i >= 0, i < rows.count, rows[i].kind != "ended" else { return }
-        openSession(rows[i].host)
+        openSession(rows[i].host, app: rows[i].app)
     }
 
     @objc func newAgent() {
