@@ -58,10 +58,11 @@ This removes the app, the hook script, the login item, and only this project's h
 - Hover over a bubble to see the folder name and the full message.
 - Click a bubble to open that session in the Claude app. For terminal sessions, it brings the terminal app the session runs in (Terminal, iTerm, VS Code and others) to the front. It can't pick the exact tab or window.
 - Drag the office to move all the bubbles in it at once.
+- While the office is open, drag either bottom corner, or a side wall, to make it wider. A ↔ shows when you hover over a corner. The bubbles inside stretch to fill it and show each buddy's name and message. Right-click the office and choose **Make the office narrow again** to undo.
 - Drag a bubble out of the office to move it on its own. It stays where you put it, even after a restart. To put it back, drag it onto the office. The office lights up when it will go inside.
 - Hover over the office door and it slides open. Click it to call every bubble back inside.
 - Click the office roof to close the office. It shrinks to a small building that hides the bubbles inside, with a lit window in each bubble's color and a red badge counting the ones that need you. Click the roof again to open it.
-- Right-click a bubble to rename it, change its color, or put it back in the office. A name shows with the folder name when you hover, and in the menu bar and dashboard. Like the color, it lasts as long as the session. Right-click the office to put it back in the corner or rename it. The name goes on the sign, up to 24 characters.
+- Right-click a bubble to rename it, change its color, or put it back in the office. A name shows with the folder name when you hover, and in the menu bar and dashboard. Like the color, it lasts as long as the session. Right-click the office to put it back in the corner, rename it, or change the building. The name goes on the sign, up to 24 characters. Under **Building**, choose **House** (the default) or **Office tower**.
 - New bubbles always start in the office.
 - Click **×** to dismiss a bubble. It shows when you hover.
 - Click **Allow** or **Deny** to answer a permission request. The buttons show when you hover.

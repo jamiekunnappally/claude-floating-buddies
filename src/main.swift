@@ -230,7 +230,7 @@ final class AgentView: NSView {
         addSubview(speech)
 
         title.font = .boldSystemFont(ofSize: 12)
-        title.lineBreakMode = .byTruncatingMiddle   // long folder names keep their start and end
+        title.lineBreakMode = .byTruncatingTail     // very long titles keep their start (the name), cut at the end
         addSubview(title)
 
         status.font = .systemFont(ofSize: 11, weight: .semibold)
@@ -272,6 +272,19 @@ final class AgentView: NSView {
         thought.isHidden = !thinking
         speech.isHidden = !finished
         status.isHidden = thinking || finished
+        if !expanded && wide {
+            // Wide pill (in a widened office): mascot, then the name and message, then the status or icon at the right.
+            title.isHidden = false; body.isHidden = false
+            mascot.frame.origin = NSPoint(x: 9, y: (h - MascotView.size.height) / 2)
+            var right = w - 14
+            if thinking { thought.frame.origin = NSPoint(x: w - 12 - ThoughtView.size.width, y: (h - ThoughtView.size.height) / 2 + 3); right = thought.frame.minX }
+            else if finished { speech.frame.origin = NSPoint(x: w - 12 - SpeechView.size.width, y: (h - SpeechView.size.height) / 2 + 2); right = speech.frame.minX }
+            else { status.frame = NSRect(x: w - 14 - sw, y: (h - 16) / 2, width: sw, height: 16); right = status.frame.minX }
+            title.frame = NSRect(x: 54, y: h / 2 + 1, width: max(0, right - 8 - 54), height: 16)
+            body.frame = NSRect(x: 54, y: h / 2 - 16, width: max(0, right - 8 - 54), height: 15)
+            allow.isHidden = true; deny.isHidden = true
+            return
+        }
         if !expanded {
             // Pill: the mascot and its status, or a thought bubble while Claude works.
             mascot.frame.origin = NSPoint(x: 9, y: (h - MascotView.size.height) / 2)
@@ -296,7 +309,14 @@ final class AgentView: NSView {
 
     // Size this bubble wants: a small pill, or the full card while hovered.
     static let pillHeight: CGFloat = 44
+    // Set by the office when you widen it: the pill stretches to this width and shows the name and message.
+    var stretchTo: CGFloat? { didSet { if stretchTo != oldValue { needsLayout = true } } }
+    var wide: Bool { (stretchTo ?? 0) > naturalPillSize.width + 40 }
     var pillSize: NSSize {
+        let n = naturalPillSize
+        return NSSize(width: max(n.width, stretchTo ?? 0), height: n.height)
+    }
+    var naturalPillSize: NSSize {
         if kind == "working" { return NSSize(width: 50 + ThoughtView.size.width + 12, height: AgentView.pillHeight) }
         if kind == "done" { return NSSize(width: 50 + SpeechView.size.width + 12, height: AgentView.pillHeight) }
         let sw = status.attributedStringValue.size().width
@@ -304,7 +324,10 @@ final class AgentView: NSView {
     }
     var wantedSize: NSSize {
         if !expanded { return pillSize }
-        return NSSize(width: AgentPanel.width, height: showButtons ? AgentView.buttonsHeight : AgentView.plainHeight)
+        // Wide enough for the whole title, from 340 up to 480 points. Longer titles are cut at the end.
+        let need = 56 + ceil(title.attributedStringValue.size().width) + 6 + ceil(status.attributedStringValue.size().width) + 26
+        let width = max(min(AgentPanel.maxWidth, max(AgentPanel.width, need)), stretchTo ?? 0)
+        return NSSize(width: width, height: showButtons ? AgentView.buttonsHeight : AgentView.plainHeight)
     }
 
     // Unfurl on hover. Collapsing waits a moment so the bubble doesn't flicker as it resizes.
@@ -386,6 +409,7 @@ final class AgentView: NSView {
 
 final class AgentPanel: NSPanel {
     static let width: CGFloat = 340
+    static let maxWidth: CGFloat = 480
     let view: AgentView
 
     init() {
@@ -669,6 +693,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         o.view.onMove = { [weak self] in self?.layoutPanels(animated: false) }
         o.view.onDoorClick = { [weak self] in self?.unpinAll() }
         o.view.onRoofClick = { [weak self] in self?.toggleOffice() }
+        o.view.onResize = { [weak self] width, right in
+            self?.resizing = (width, right)
+            self?.layoutPanels(animated: false)
+        }
+        o.view.onResizeEnd = { [weak self, weak o] in
+            guard let self, let o else { return }
+            self.resizing = nil
+            // Remember the width, unless you dragged it back to (about) its normal size.
+            let auto = Office.autoWidth(pillWidths: self.panels.filter { k, _ in
+                self.pins[(k as NSString).deletingPathExtension] == nil }.map { $0.value.view.naturalPillSize.width }, name: self.officeName)
+            self.officeWidth = o.frame.width > auto + 8 ? o.frame.width : nil
+            self.officeAnchor = NSPoint(x: o.frame.maxX, y: o.frame.minY)
+            self.layoutPanels()
+        }
         o.view.onMoveEnd = { [weak self, weak o] in
             guard let self, let f = o?.frame else { return }
             self.officeAnchor = NSPoint(x: f.maxX, y: f.minY)
@@ -683,7 +721,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.autoenablesItems = false
             menu.addItem(back)
             menu.addItem(self.allInOfficeItem())
+            if self.officeWidth != nil {
+                let narrow = NSMenuItem(title: "Make the office narrow again", action: #selector(self.resetOfficeWidth), keyEquivalent: "")
+                narrow.target = self
+                menu.addItem(narrow)
+            }
             menu.addItem(.separator())
+            let look = NSMenuItem(title: "Building", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for (title, value) in [("House", "house"), ("Office tower", "tower")] {
+                let item = NSMenuItem(title: title, action: #selector(self.pickOfficeStyle(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = value
+                item.state = self.officeStyle == value ? .on : .off
+                sub.addItem(item)
+            }
+            look.submenu = sub
+            menu.addItem(look)
             let rename = NSMenuItem(title: "Rename the office…", action: #selector(self.renameOffice), keyEquivalent: "")
             rename.target = self
             menu.addItem(rename)
@@ -700,6 +754,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "officeClosed") }
     }
     @objc func toggleOffice() { officeClosed.toggle(); layoutPanels() }
+
+    // How wide you've dragged the office, if you have. While dragging, `resizing` holds the live size.
+    var resizing: (width: CGFloat, right: CGFloat)?
+    var officeWidth: CGFloat? {
+        get { (UserDefaults.standard.object(forKey: "officeWidth") as? Double).map { CGFloat($0) } }
+        set { UserDefaults.standard.set(newValue.map { Double($0) }, forKey: "officeWidth") }
+    }
+    @objc func resetOfficeWidth() { officeWidth = nil; layoutPanels() }
+
+    // How the office looks: "house" or "tower".
+    var officeStyle: String {
+        get { UserDefaults.standard.string(forKey: "officeStyle") == "tower" ? "tower" : "house" }
+        set { UserDefaults.standard.set(newValue, forKey: "officeStyle") }
+    }
+    @objc func pickOfficeStyle(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String else { return }
+        officeStyle = value
+        layoutPanels()
+    }
 
     var officeName: String {
         get { UserDefaults.standard.string(forKey: "officeName") ?? Office.defaultName }
@@ -778,30 +851,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ids.isEmpty {
             office.orderOut(nil)
         } else {
+            let closed = officeClosed
+            let name = officeName
+            // Width: what the bubbles and sign need, or wider if you've dragged the office wider.
+            let auto = Office.autoWidth(pillWidths: inside.map { panels[$0]!.view.naturalPillSize.width }, name: name)
+            let chosen = resizing?.width ?? officeWidth
+            let officeW = max(auto, min(Office.maxWidth, chosen ?? 0))
+            for id in ids {
+                panels[id]!.view.stretchTo = (!closed && chosen != nil && !isOut(id)) ? officeW - 2 * Office.pad : nil
+            }
             let sizes = inside.map { panels[$0]!.wantedSize }
             let pills = inside.map { panels[$0]!.view.pillSize.width }
             var anchor: NSPoint
-            if office.view.isDragging {
+            if let r = resizing {
+                anchor = NSPoint(x: r.right, y: office.frame.minY)
+            } else if office.view.isDragging {
                 anchor = NSPoint(x: office.frame.maxX, y: office.frame.minY)
             } else {
                 let vf = screen.visibleFrame
                 anchor = officeAnchor ?? NSPoint(x: vf.maxX - 16, y: vf.minY + 16)
             }
-            let closed = officeClosed
             office.view.closed = closed
-            let name = officeName
             office.view.name = name
+            office.view.style = officeStyle
             office.view.windowColors = inside.map { panels[$0]!.view.tint }
             office.view.needsYou = inside.filter { ["input", "permission"].contains(panels[$0]!.view.kind) }.count
-            var (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name)
+            var (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name,
+                                                widthAtLeast: officeW)
             if !office.view.isDragging {
-                // Keep the whole building on screen.
+                // Keep the whole building on screen (not while you're resizing it, so the wall stays under the pointer).
                 let a = area(at: anchor, fallback: screen)
                 let dx = min(max(frame.minX, a.minX), a.maxX - frame.width) - frame.minX
                 let dy = min(max(frame.minY, a.minY), max(a.minY, a.maxY - frame.height)) - frame.minY
-                if dx != 0 || dy != 0 {
+                if (dx != 0 || dy != 0) && resizing == nil {
                     anchor.x += dx; anchor.y += dy
-                    (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name)
+                    (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name,
+                                                    widthAtLeast: officeW)
                 }
                 if !office.isVisible {
                     office.alphaValue = 0
@@ -998,7 +1083,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     hovered.expanded = true; hovered.mascot.phase = 1
     views.append(hovered)
     let pills = Array(views.dropLast())
-    let width = AgentPanel.width + 20
+    let width = max(AgentPanel.width, hovered.wantedSize.width) + 20
     let (officeFrame, pillFrames) = Office.layout(anchor: NSPoint(x: width - 10, y: 10), sizes: pills.map(\.wantedSize),
                                                   pillWidths: pills.map(\.pillSize.width))
     let total = officeFrame.maxY + 18 + hovered.wantedSize.height + 10
