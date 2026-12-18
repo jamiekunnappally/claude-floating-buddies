@@ -11,7 +11,7 @@ Each session gets a small pixel mascot in its own color. The color stays the sam
 | Raises and waves its hand | The session needs you, for example to answer a question |
 | Raises its hand, with Allow and Deny buttons | The session wants permission to use a tool |
 | Types at a keyboard, with a thought bubble | Claude is working |
-| Rests | Claude is done and waiting for your next message |
+| Rests, with a green check in a speech bubble | Claude is done and waiting for your next message |
 
 Bubbles stay small. Hover over one to see the folder name and the full message.
 

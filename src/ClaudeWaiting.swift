@@ -139,6 +139,42 @@ final class ThoughtView: NSView {
     }
 }
 
+// MARK: - Speech bubble with a check (shown in the pill when Claude is done)
+
+final class SpeechView: NSView {
+    static let size = NSSize(width: 34, height: 26)
+
+    override func draw(_ dirtyRect: NSRect) {
+        let fill = NSColor(white: 0.5, alpha: 0.12), line = NSColor.separatorColor
+        let body = NSRect(x: 7, y: 4, width: 26, height: 20)
+        let bubble = NSBezierPath(roundedRect: body, xRadius: 8, yRadius: 8)
+        // Tail pointing back toward the mascot, from the bubble's lower-left side.
+        let tail = NSBezierPath()
+        tail.move(to: NSPoint(x: 9, y: 12))
+        tail.line(to: NSPoint(x: 1, y: 5))
+        tail.line(to: NSPoint(x: 12, y: 6))
+        tail.close()
+        line.setStroke()
+        bubble.lineWidth = 1; bubble.stroke()
+        // Cover the bubble's outline where the tail joins it, then outline the tail's two outer edges.
+        NSColor.windowBackgroundColor.setFill(); tail.fill()
+        fill.setFill(); bubble.fill(); tail.fill()
+        let edge = NSBezierPath()
+        edge.move(to: NSPoint(x: 9, y: 12)); edge.line(to: NSPoint(x: 1, y: 5)); edge.line(to: NSPoint(x: 12, y: 6))
+        edge.lineWidth = 1; edge.stroke()
+        // Green check.
+        let check = NSBezierPath()
+        check.move(to: NSPoint(x: 14, y: 14.5))
+        check.line(to: NSPoint(x: 18, y: 10.5))
+        check.line(to: NSPoint(x: 26, y: 18.5))
+        check.lineWidth = 2.5
+        check.lineCapStyle = .round
+        check.lineJoinStyle = .round
+        NSColor.systemGreen.setStroke()
+        check.stroke()
+    }
+}
+
 // MARK: - One floating agent bubble
 
 final class AgentView: NSView {
@@ -160,6 +196,7 @@ final class AgentView: NSView {
     }
     var tint = claudeOrange { didSet { applyTint() } }
     let thought = ThoughtView(frame: NSRect(origin: .zero, size: ThoughtView.size))
+    let speech = SpeechView(frame: NSRect(origin: .zero, size: SpeechView.size))
     func applyTint() {
         mascot.color = tint
         mascot.needsDisplay = true
@@ -181,6 +218,7 @@ final class AgentView: NSView {
         super.init(frame: frame)
         addSubview(mascot)
         addSubview(thought)
+        addSubview(speech)
 
         title.font = .boldSystemFont(ofSize: 12)
         title.lineBreakMode = .byTruncatingMiddle   // long folder names keep their start and end
@@ -221,13 +259,16 @@ final class AgentView: NSView {
         let sw = status.frame.width
         for v in [title, body, close] as [NSView] { v.isHidden = !expanded }
         let thinking = !expanded && kind == "working"
+        let finished = !expanded && kind == "done"
         thought.isHidden = !thinking
-        status.isHidden = thinking
+        speech.isHidden = !finished
+        status.isHidden = thinking || finished
         if !expanded {
             // Pill: the mascot and its status, or a thought bubble while Claude works.
             mascot.frame.origin = NSPoint(x: 9, y: (h - MascotView.size.height) / 2)
             status.frame = NSRect(x: 54, y: (h - 16) / 2, width: sw, height: 16)
             thought.frame.origin = NSPoint(x: 50, y: (h - ThoughtView.size.height) / 2 + 3)
+            speech.frame.origin = NSPoint(x: 50, y: (h - SpeechView.size.height) / 2 + 2)
             allow.isHidden = true; deny.isHidden = true
             return
         }
@@ -249,6 +290,7 @@ final class AgentView: NSView {
     var wantedSize: NSSize {
         if !expanded {
             if kind == "working" { return NSSize(width: 50 + ThoughtView.size.width + 12, height: AgentView.pillHeight) }
+            if kind == "done" { return NSSize(width: 50 + SpeechView.size.width + 12, height: AgentView.pillHeight) }
             let sw = status.attributedStringValue.size().width
             return NSSize(width: ceil(54 + sw + 16), height: AgentView.pillHeight)
         }
