@@ -1,8 +1,8 @@
-# Claude Floating Agents
+# Claude Floating Buddies
 
 Small floating bubbles on your Mac that show what each Claude Code session is doing, so you don't have to keep the Claude window open.
 
-![Floating agents](docs/preview.png)
+![Floating buddies](docs/preview.png)
 
 Each session gets a small pixel mascot in its own color. The color stays the same for as long as the session exists.
 
@@ -31,14 +31,14 @@ Not made by or affiliated with Anthropic.
 ## Install
 
 ```bash
-git clone https://github.com/jamiekunnappally/claude-floating-agents.git
-cd claude-floating-agents
+git clone https://github.com/jamiekunnappally/claude-floating-buddies.git
+cd claude-floating-buddies
 ./install.sh
 ```
 
 The installer:
 
-- builds the app to `~/Applications/ClaudeWaiting.app`
+- builds the app to `~/Applications/ClaudeBuddies.app`
 - copies the hook script to `~/.claude/menubar/waiting-hook.sh`
 - adds hooks to `~/.claude/settings.json` without changing your other settings or hooks, and saves a backup first
 - starts the app at login. To skip that, run `./install.sh --no-login`.
@@ -110,7 +110,7 @@ The state files hold the folder name, Claude's notification text, tool names, an
 ## Troubleshooting
 
 - **No bubbles:** start a new Claude Code session. Hooks only load when a session starts.
-- **App not running:** `open ~/Applications/ClaudeWaiting.app`
+- **App not running:** `open ~/Applications/ClaudeBuddies.app`
 - **Check the hooks are installed:** `jq '.hooks' ~/.claude/settings.json`
 - **See what the hooks are recording:** `ls ~/.claude/waiting/`
 

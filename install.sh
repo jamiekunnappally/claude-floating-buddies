@@ -7,9 +7,9 @@ export PATH="/usr/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 REPO="$(cd "$(dirname "$0")" && pwd)"
 HOOK_DIR="$HOME/.claude/menubar"
 HOOK="$HOOK_DIR/waiting-hook.sh"
-APP="$HOME/Applications/ClaudeWaiting.app"
+APP="$HOME/Applications/ClaudeBuddies.app"
 SETTINGS="$HOME/.claude/settings.json"
-AGENT="$HOME/Library/LaunchAgents/local.claudewaiting.plist"
+AGENT="$HOME/Library/LaunchAgents/local.claudebuddies.plist"
 LOGIN=1
 [ "${1:-}" = "--no-login" ] && LOGIN=0
 
@@ -21,16 +21,31 @@ mkdir -p "$HOOK_DIR"
 cp "$REPO/hooks/waiting-hook.sh" "$HOOK"
 chmod +x "$HOOK"
 
+# Earlier versions installed the app as ClaudeWaiting. Remove it, and keep its settings (colors, positions, office).
+OLD_APP="$HOME/Applications/ClaudeWaiting.app"
+OLD_AGENT="$HOME/Library/LaunchAgents/local.claudewaiting.plist"
+if [ -d "$OLD_APP" ] || [ -f "$OLD_AGENT" ]; then
+  echo "Replacing the old ClaudeWaiting app"
+  launchctl bootout "gui/$(id -u)/local.claudewaiting" 2>/dev/null || true
+  pkill -x ClaudeWaiting 2>/dev/null || true
+  sleep 1
+  if defaults read local.claudewaiting >/dev/null 2>&1 && ! defaults read local.claudebuddies >/dev/null 2>&1; then
+    defaults export local.claudewaiting - | defaults import local.claudebuddies -
+  fi
+  rm -rf "$OLD_APP"
+  rm -f "$OLD_AGENT"
+fi
+
 echo "Building $APP"
 mkdir -p "$APP/Contents/MacOS"
-swiftc -O -o "$APP/Contents/MacOS/ClaudeWaiting" "$REPO"/src/*.swift
+swiftc -O -o "$APP/Contents/MacOS/ClaudeBuddies" "$REPO"/src/*.swift
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>ClaudeWaiting</string>
-<key>CFBundleIdentifier</key><string>local.claudewaiting</string>
-<key>CFBundleExecutable</key><string>ClaudeWaiting</string>
+<key>CFBundleName</key><string>ClaudeBuddies</string>
+<key>CFBundleIdentifier</key><string>local.claudebuddies</string>
+<key>CFBundleExecutable</key><string>ClaudeBuddies</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
@@ -55,7 +70,7 @@ jq --arg h "$HOOK" '
   | add("SessionEnd"; "clear"; 5)
 ' "$SETTINGS" > "$SETTINGS.tmp" && mv "$SETTINGS.tmp" "$SETTINGS"
 
-pkill -x ClaudeWaiting 2>/dev/null || true
+pkill -x ClaudeBuddies 2>/dev/null || true
 sleep 1
 
 if [ "$LOGIN" = 1 ]; then
@@ -65,12 +80,12 @@ if [ "$LOGIN" = 1 ]; then
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>local.claudewaiting</string>
+<key>Label</key><string>local.claudebuddies</string>
 <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>$APP</string></array>
 <key>RunAtLoad</key><true/>
 </dict></plist>
 EOF
-  launchctl bootout "gui/$(id -u)/local.claudewaiting" 2>/dev/null || true
+  launchctl bootout "gui/$(id -u)/local.claudebuddies" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$AGENT"
 else
   open "$APP"

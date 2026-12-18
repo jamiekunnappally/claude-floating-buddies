@@ -874,7 +874,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-// Hidden test mode: ClaudeWaiting --snapshot-dashboard out.png renders the dashboard to a PNG and exits.
+// Hidden test mode: ClaudeBuddies --snapshot-dashboard out.png renders the dashboard to a PNG and exits.
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot-dashboard"), i + 1 < CommandLine.arguments.count {
     let app = AppDelegate()
     let d = DashboardController(app: app)
@@ -889,7 +889,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-dashboard"), i + 1 <
     exit(0)
 }
 
-// Hidden test mode: ClaudeWaiting --snapshot out.png renders sample bubbles to a PNG and exits.
+// Hidden test mode: ClaudeBuddies --snapshot out.png renders sample bubbles to a PNG and exits.
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
     // (title, body, kind, request)
     let samples: [(String, String, String, String?)] = [

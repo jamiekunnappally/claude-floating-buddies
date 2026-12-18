@@ -1,5 +1,5 @@
 #!/bin/bash
-# Records what each Claude Code session is doing, for the menu bar badge and floating agents.
+# Records what each Claude Code session is doing, for the menu bar badge and floating buddies.
 # Usage (from hooks): waiting-hook.sh notify|permission|stop|working|clear   (hook JSON on stdin)
 # State: one JSON file per session in ~/.claude/waiting/<session_id>.json
 # History: one line per change in ~/.claude/waiting/history.jsonl, for the dashboard (the app keeps 7 days).

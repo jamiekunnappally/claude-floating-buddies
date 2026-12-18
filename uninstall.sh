@@ -4,12 +4,14 @@ set -euo pipefail
 export PATH="/usr/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 SETTINGS="$HOME/.claude/settings.json"
-AGENT="$HOME/Library/LaunchAgents/local.claudewaiting.plist"
-
-launchctl bootout "gui/$(id -u)/local.claudewaiting" 2>/dev/null || true
-rm -f "$AGENT"
+# Removes both the current app (ClaudeBuddies) and the one earlier versions installed (ClaudeWaiting).
+for name in claudebuddies claudewaiting; do
+  launchctl bootout "gui/$(id -u)/local.$name" 2>/dev/null || true
+  rm -f "$HOME/Library/LaunchAgents/local.$name.plist"
+done
+pkill -x ClaudeBuddies 2>/dev/null || true
 pkill -x ClaudeWaiting 2>/dev/null || true
-rm -rf "$HOME/Applications/ClaudeWaiting.app" "$HOME/.claude/waiting"
+rm -rf "$HOME/Applications/ClaudeBuddies.app" "$HOME/Applications/ClaudeWaiting.app" "$HOME/.claude/waiting"
 rm -f "$HOME/.claude/menubar/waiting-hook.sh"
 rmdir "$HOME/.claude/menubar" 2>/dev/null || true
 
