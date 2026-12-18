@@ -57,10 +57,11 @@ This removes the app, the hook script, the login item, and only this project's h
 
 - Hover over a bubble to see the folder name and the full message.
 - Click a bubble to open that session in the Claude app. For terminal sessions, it brings Claude to the front.
-- Right-click a bubble to change its color.
+- Drag a bubble to move it. It stays where you put it, even after a restart. New bubbles still stack in the bottom-right corner.
+- Right-click a bubble to change its color or put it back in the corner.
 - Click **×** to dismiss a bubble. It shows when you hover.
 - Click **Allow** or **Deny** to answer a permission request. The buttons show when you hover.
-- Use the menu bar icon to see all sessions, clear them, or turn off the bubbles or the working bubbles.
+- Use the menu bar icon to see all sessions, clear them, put all bubbles back in the corner, or turn off the bubbles or the working bubbles.
 
 ## How it works
 
@@ -88,7 +89,7 @@ The state files hold the folder name, Claude's notification text, tool names, an
 
 - While a permission bubble is waiting, the prompt in Claude may not show until you click or the 60 seconds run out.
 - You can't type replies, answer Claude's questions, or approve plans from a bubble. Claude Code has no supported way for an outside app to do that. These bubbles raise a hand but have no buttons.
-- Bubbles appear on your main display only.
+- New bubbles appear on your main display. You can drag them to another display.
 
 ## Troubleshooting
 

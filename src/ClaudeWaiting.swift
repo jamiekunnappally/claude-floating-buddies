@@ -259,11 +259,32 @@ final class AgentView: NSView {
         return bounds.contains(local) ? self : nil
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // Drag to move the bubble; a click without moving opens the session.
+    var onDragEnd: () -> Void = {}
+    var isDragging = false
+    private var dragFrom: NSPoint?
+    private var windowFrom: NSPoint?
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.control) { onRightClick(event) } else { onClick() }
+        if event.modifierFlags.contains(.control) { onRightClick(event); return }
+        dragFrom = NSEvent.mouseLocation
+        windowFrom = window?.frame.origin
+        isDragging = false
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let from = dragFrom, let origin = windowFrom, let win = window else { return }
+        let now = NSEvent.mouseLocation
+        let dx = now.x - from.x, dy = now.y - from.y
+        if !isDragging && hypot(dx, dy) < 4 { return }   // small wobbles still count as a click
+        isDragging = true
+        win.setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy))
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard dragFrom != nil else { return }
+        dragFrom = nil
+        if isDragging { isDragging = false; onDragEnd() } else { onClick() }
     }
     override func rightMouseDown(with event: NSEvent) { onRightClick(event) }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     @objc func closeTapped() { onClose() }
     @objc func allowTapped() { decide("allow") }
     @objc func denyTapped() { decide("deny") }
@@ -392,7 +413,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 p.view.tint = palette[colorIndex(for: sid)].color
                 p.view.onRightClick = { [weak self, weak p] event in
                     guard let self, let p else { return }
-                    self.showColorMenu(for: sid, event: event, in: p.view)
+                    self.showBubbleMenu(for: sid, event: event, in: p.view)
+                }
+                p.view.onDragEnd = { [weak self, weak p] in
+                    guard let self, let f = p?.frame else { return }
+                    var pins = self.pins
+                    pins[sid] = [f.maxX, f.minY]   // remember the bottom-right corner, so unfurling grows left and up
+                    if pins.count > 500 { pins = pins.filter { k, _ in self.panels.keys.contains("\(k).json") } }
+                    self.pins = pins
+                    self.layoutPanels()
                 }
                 p.view.onHover = { [weak self, weak p] on in
                     p?.view.expanded = on
@@ -450,7 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return pick
     }
 
-    func showColorMenu(for session: String, event: NSEvent, in view: NSView) {
+    func showBubbleMenu(for session: String, event: NSEvent, in view: NSView) {
         let menu = NSMenu()
         let current = colorIndex(for: session)
         for (i, c) in palette.enumerated() {
@@ -464,8 +493,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             mi.image = sw
             menu.addItem(mi)
         }
+        if pins[session] != nil {
+            menu.addItem(.separator())
+            let back = NSMenuItem(title: "Put back in the corner", action: #selector(unpin(_:)), keyEquivalent: "")
+            back.target = self
+            back.representedObject = session
+            menu.addItem(back)
+        }
         NSMenu.popUpContextMenu(menu, with: event, for: view)
     }
+
+    // MARK: positions
+
+    // Bubbles you've dragged somewhere: session id -> [x, y] of the bubble's bottom-right corner.
+    var pins: [String: [Double]] {
+        get { UserDefaults.standard.dictionary(forKey: "pins") as? [String: [Double]] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "pins") }
+    }
+
+    @objc func unpin(_ sender: NSMenuItem) {
+        guard let session = sender.representedObject as? String else { return }
+        var p = pins; p[session] = nil; pins = p
+        layoutPanels()
+    }
+
+    @objc func unpinAll() { pins = [:]; layoutPanels() }
 
     @objc func pickColor(_ sender: NSMenuItem) {
         guard let info = sender.representedObject as? [Any], let session = info[0] as? String, let i = info[1] as? Int else { return }
@@ -485,11 +537,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let screen = NSScreen.main else { return }
         let vf = screen.visibleFrame
         var y = vf.minY + 16
+        let pins = self.pins
         for id in order {
             guard let p = panels[id] else { continue }
             let size = p.wantedSize
-            let frame = NSRect(x: vf.maxX - size.width - 16, y: y, width: size.width, height: size.height)
-            y += frame.height + 8
+            var frame: NSRect
+            if let pin = pins[(id as NSString).deletingPathExtension], pin.count == 2 {
+                // Dragged bubble: keep its bottom-right corner where you left it, on whichever screen that is.
+                let corner = NSPoint(x: pin[0], y: pin[1])
+                let area = (NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(corner) } ?? screen).visibleFrame
+                frame = NSRect(x: corner.x - size.width, y: corner.y, width: size.width, height: size.height)
+                frame.origin.x = min(max(frame.minX, area.minX), area.maxX - size.width)
+                frame.origin.y = min(max(frame.minY, area.minY), area.maxY - size.height)
+            } else {
+                frame = NSRect(x: vf.maxX - size.width - 16, y: y, width: size.width, height: size.height)
+                y += frame.height + 8
+            }
+            if p.view.isDragging { continue }
             if !p.isVisible {
                 p.alphaValue = 0
                 p.setFrame(frame.offsetBy(dx: 40, dy: 0), display: false)
@@ -539,6 +603,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(clear)
         }
         menu.addItem(.separator())
+        if !pins.isEmpty {
+            let back = NSMenuItem(title: "Put all bubbles back in the corner", action: #selector(unpinAll), keyEquivalent: "")
+            back.target = self
+            menu.addItem(back)
+        }
         let toggle = NSMenuItem(title: "Show floating agents", action: #selector(toggleOverlays), keyEquivalent: "")
         toggle.target = self
         toggle.state = overlaysOn ? .on : .off
