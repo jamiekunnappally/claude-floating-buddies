@@ -23,7 +23,7 @@ chmod +x "$HOOK"
 
 echo "Building $APP"
 mkdir -p "$APP/Contents/MacOS"
-swiftc -O -o "$APP/Contents/MacOS/ClaudeWaiting" "$REPO/src/ClaudeWaiting.swift"
+swiftc -O -o "$APP/Contents/MacOS/ClaudeWaiting" "$REPO"/src/*.swift
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

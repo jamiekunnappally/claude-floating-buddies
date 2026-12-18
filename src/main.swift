@@ -12,6 +12,8 @@ struct Waiting {
     let request: String?  // set while a permission request is waiting for Allow/Deny
     let detail: String?   // short summary of what the tool wants to do
     let host: String?     // the desktop app's session id (local_...), if the session runs there
+    let stateSince: Double  // when the session entered its current state
+    var cwd: String = ""
     var id: String { file.lastPathComponent }
     var sessionId: String { file.deletingPathExtension().lastPathComponent }
 }
@@ -287,13 +289,14 @@ final class AgentView: NSView {
 
     // Size this bubble wants: a small pill, or the full card while hovered.
     static let pillHeight: CGFloat = 44
+    var pillSize: NSSize {
+        if kind == "working" { return NSSize(width: 50 + ThoughtView.size.width + 12, height: AgentView.pillHeight) }
+        if kind == "done" { return NSSize(width: 50 + SpeechView.size.width + 12, height: AgentView.pillHeight) }
+        let sw = status.attributedStringValue.size().width
+        return NSSize(width: ceil(54 + sw + 16), height: AgentView.pillHeight)
+    }
     var wantedSize: NSSize {
-        if !expanded {
-            if kind == "working" { return NSSize(width: 50 + ThoughtView.size.width + 12, height: AgentView.pillHeight) }
-            if kind == "done" { return NSSize(width: 50 + SpeechView.size.width + 12, height: AgentView.pillHeight) }
-            let sw = status.attributedStringValue.size().width
-            return NSSize(width: ceil(54 + sw + 16), height: AgentView.pillHeight)
-        }
+        if !expanded { return pillSize }
         return NSSize(width: AgentPanel.width, height: showButtons ? AgentView.buttonsHeight : AgentView.plainHeight)
     }
 
@@ -338,6 +341,7 @@ final class AgentView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     // Drag to move the bubble; a click without moving opens the session.
     var onDragEnd: () -> Void = {}
+    var onDragMove: () -> Void = {}
     var isDragging = false
     private var dragFrom: NSPoint?
     private var windowFrom: NSPoint?
@@ -354,6 +358,7 @@ final class AgentView: NSView {
         if !isDragging && hypot(dx, dy) < 4 { return }   // small wobbles still count as a click
         isDragging = true
         win.setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy))
+        onDragMove()
     }
     override func mouseUp(with event: NSEvent) {
         guard dragFrom != nil else { return }
@@ -398,7 +403,9 @@ final class AgentPanel: NSPanel {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/waiting")
+    // CLAUDE_WAITING_DIR is only for testing with sample data.
+    let dir = ProcessInfo.processInfo.environment["CLAUDE_WAITING_DIR"].map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/waiting")
     var lastCount = -1
     var panels: [String: AgentPanel] = [:]
     var order: [String] = []
@@ -410,6 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        pruneHistory(dir)
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -438,7 +446,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                since: (j["since"] as? Double) ?? ts,
                                request: j["request"] as? String,
                                detail: j["detail"] as? String,
-                               host: j["host_session"] as? String))
+                               host: j["host_session"] as? String,
+                               stateSince: (j["state_since"] as? Double) ?? ts,
+                               cwd: cwd))
         }
         return out.sorted { $0.since < $1.since }
     }
@@ -495,10 +505,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 p.view.onDragEnd = { [weak self, weak p] in
                     guard let self, let f = p?.frame else { return }
                     var pins = self.pins
-                    pins[sid] = [f.maxX, f.minY]   // remember the bottom-right corner, so unfurling grows left and up
+                    self.office.view.highlighted = false
+                    if self.overOffice(f) {
+                        pins[sid] = nil            // dropped on the office: back inside
+                    } else {
+                        pins[sid] = [f.maxX, f.minY]   // remember the bottom-right corner, so unfurling grows left and up
+                    }
                     if pins.count > 500 { pins = pins.filter { k, _ in self.panels.keys.contains("\(k).json") } }
                     self.pins = pins
                     self.layoutPanels()
+                }
+                p.view.onDragMove = { [weak self, weak p] in
+                    guard let self, let f = p?.frame else { return }
+                    self.office.view.highlighted = self.overOffice(f)
                 }
                 p.view.onHover = { [weak self, weak p] on in
                     p?.view.expanded = on
@@ -572,7 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if pins[session] != nil {
             menu.addItem(.separator())
-            let back = NSMenuItem(title: "Put back in the corner", action: #selector(unpin(_:)), keyEquivalent: "")
+            let back = NSMenuItem(title: "Put back in the office", action: #selector(unpin(_:)), keyEquivalent: "")
             back.target = self
             back.representedObject = session
             menu.addItem(back)
@@ -582,7 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: positions
 
-    // Bubbles you've dragged somewhere: session id -> [x, y] of the bubble's bottom-right corner.
+    // Bubbles you've taken out of the office: session id -> [x, y] of the bubble's bottom-right corner.
     var pins: [String: [Double]] {
         get { UserDefaults.standard.dictionary(forKey: "pins") as? [String: [Double]] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: "pins") }
@@ -595,6 +614,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func unpinAll() { pins = [:]; layoutPanels() }
+
+    // Always shown; greyed out when every agent on screen is already in the office.
+    func allInOfficeItem() -> NSMenuItem {
+        let pins = self.pins
+        let anyOut = panels.keys.contains { pins[($0 as NSString).deletingPathExtension] != nil }
+        let item = NSMenuItem(title: "Put all agents in the office", action: #selector(unpinAll), keyEquivalent: "")
+        item.target = self
+        item.isEnabled = anyOut
+        if !anyOut { item.action = nil }
+        return item
+    }
 
     @objc func pickColor(_ sender: NSMenuItem) {
         guard let info = sender.representedObject as? [Any], let session = info[0] as? String, let i = info[1] as? Int else { return }
@@ -610,37 +640,153 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try? data?.write(to: url, options: .atomic)
     }
 
-    func layoutPanels() {
+    // MARK: office
+
+    // The office's bottom-right corner, once you've moved it. Before that it sits in the bottom-right of the main display.
+    var officeAnchor: NSPoint? {
+        get { (UserDefaults.standard.array(forKey: "office") as? [Double]).flatMap { $0.count == 2 ? NSPoint(x: $0[0], y: $0[1]) : nil } }
+        set { UserDefaults.standard.set(newValue.map { [Double($0.x), Double($0.y)] }, forKey: "office") }
+    }
+
+    lazy var office: OfficePanel = {
+        let o = OfficePanel()
+        o.view.onMove = { [weak self] in self?.layoutPanels(animated: false) }
+        o.view.onDoorClick = { [weak self] in self?.unpinAll() }
+        o.view.onRoofClick = { [weak self] in self?.toggleOffice() }
+        o.view.onMoveEnd = { [weak self, weak o] in
+            guard let self, let f = o?.frame else { return }
+            self.officeAnchor = NSPoint(x: f.maxX, y: f.minY)
+            self.layoutPanels()
+        }
+        o.view.onRightClick = { [weak self, weak o] event in
+            guard let self, let o else { return }
+            let menu = NSMenu()
+            let back = NSMenuItem(title: "Put the office back in the corner", action: #selector(self.resetOffice), keyEquivalent: "")
+            back.target = self
+            back.isEnabled = self.officeAnchor != nil
+            menu.autoenablesItems = false
+            menu.addItem(back)
+            menu.addItem(self.allInOfficeItem())
+            NSMenu.popUpContextMenu(menu, with: event, for: o.view)
+        }
+        return o
+    }()
+
+    @objc func resetOffice() { officeAnchor = nil; layoutPanels() }
+
+    // Closed office: the buddies inside are hidden, and the building shows a window for each.
+    var officeClosed: Bool {
+        get { UserDefaults.standard.bool(forKey: "officeClosed") }
+        set { UserDefaults.standard.set(newValue, forKey: "officeClosed") }
+    }
+    @objc func toggleOffice() { officeClosed.toggle(); layoutPanels() }
+
+    // A dragged bubble counts as dropped on the office if any part of it touches the building, or comes within 30 points.
+    func overOffice(_ bubble: NSRect) -> Bool {
+        office.isVisible && office.frame.insetBy(dx: -30, dy: -30).intersects(bubble)
+    }
+
+    func area(at point: NSPoint, fallback: NSScreen) -> NSRect {
+        (NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(point) } ?? fallback).visibleFrame
+    }
+
+    func layoutPanels(animated: Bool = true) {
         guard let screen = NSScreen.main else { return }
-        let vf = screen.visibleFrame
-        var y = vf.minY + 16
         let pins = self.pins
-        for id in order {
-            guard let p = panels[id] else { continue }
-            let size = p.wantedSize
-            var frame: NSRect
-            if let pin = pins[(id as NSString).deletingPathExtension], pin.count == 2 {
-                // Dragged bubble: keep its bottom-right corner where you left it, on whichever screen that is.
-                let corner = NSPoint(x: pin[0], y: pin[1])
-                let area = (NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(corner) } ?? screen).visibleFrame
-                frame = NSRect(x: corner.x - size.width, y: corner.y, width: size.width, height: size.height)
-                frame.origin.x = min(max(frame.minX, area.minX), area.maxX - size.width)
-                frame.origin.y = min(max(frame.minY, area.minY), area.maxY - size.height)
+        let ids = order.filter { panels[$0] != nil }
+        let isOut = { (id: String) in pins[(id as NSString).deletingPathExtension]?.count == 2 }
+        let inside = ids.filter { !isOut($0) }
+
+        // The office and the bubbles sitting in it.
+        if ids.isEmpty {
+            office.orderOut(nil)
+        } else {
+            let sizes = inside.map { panels[$0]!.wantedSize }
+            let pills = inside.map { panels[$0]!.view.pillSize.width }
+            var anchor: NSPoint
+            if office.view.isDragging {
+                anchor = NSPoint(x: office.frame.maxX, y: office.frame.minY)
             } else {
-                frame = NSRect(x: vf.maxX - size.width - 16, y: y, width: size.width, height: size.height)
-                y += frame.height + 8
+                let vf = screen.visibleFrame
+                anchor = officeAnchor ?? NSPoint(x: vf.maxX - 16, y: vf.minY + 16)
             }
-            if p.view.isDragging { continue }
-            if !p.isVisible {
-                p.alphaValue = 0
-                p.setFrame(frame.offsetBy(dx: 40, dy: 0), display: false)
-                p.orderFrontRegardless()
+            let closed = officeClosed
+            office.view.closed = closed
+            office.view.windowColors = inside.map { panels[$0]!.view.tint }
+            office.view.needsYou = inside.filter { ["input", "permission"].contains(panels[$0]!.view.kind) }.count
+            var (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed)
+            if !office.view.isDragging {
+                // Keep the whole building on screen.
+                let a = area(at: anchor, fallback: screen)
+                let dx = min(max(frame.minX, a.minX), a.maxX - frame.width) - frame.minX
+                let dy = min(max(frame.minY, a.minY), max(a.minY, a.maxY - frame.height)) - frame.minY
+                if dx != 0 || dy != 0 {
+                    anchor.x += dx; anchor.y += dy
+                    (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed)
+                }
+                if !office.isVisible {
+                    office.alphaValue = 0
+                    office.setFrame(frame, display: false)
+                    office.orderFrontRegardless()
+                }
+                if animated {
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = 0.25
+                        office.animator().setFrame(frame, display: true)
+                        office.animator().alphaValue = 1
+                    }
+                } else {
+                    office.setFrame(frame, display: true); office.alphaValue = 1
+                }
             }
+            if closed {
+                for id in inside { tuckAway(panels[id]!) }
+            } else {
+                for (id, f) in zip(inside, frames) { place(panels[id]!, f, animated: animated) }
+            }
+        }
+
+        // Bubbles you've taken out: keep each bottom-right corner where you left it, on whichever screen that is.
+        for id in ids where isOut(id) {
+            let p = panels[id]!, size = p.wantedSize
+            let pin = pins[(id as NSString).deletingPathExtension]!
+            let corner = NSPoint(x: pin[0], y: pin[1])
+            let a = area(at: corner, fallback: screen)
+            var frame = NSRect(x: corner.x - size.width, y: corner.y, width: size.width, height: size.height)
+            frame.origin.x = min(max(frame.minX, a.minX), a.maxX - size.width)
+            frame.origin.y = min(max(frame.minY, a.minY), a.maxY - size.height)
+            place(p, frame, animated: animated)
+        }
+    }
+
+    // Fade a bubble out into the closed office.
+    func tuckAway(_ p: AgentPanel) {
+        guard p.isVisible, !p.view.isDragging else { return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.2
+            p.animator().alphaValue = 0
+        }, completionHandler: { [weak self, weak p] in
+            // Only hide it if the office is still closed and the bubble is still inside.
+            guard let self, let p, self.officeClosed, p.alphaValue == 0 else { return }
+            p.orderOut(nil)
+        })
+    }
+
+    func place(_ p: AgentPanel, _ frame: NSRect, animated: Bool) {
+        if p.view.isDragging { return }
+        if !p.isVisible {
+            p.alphaValue = 0
+            p.setFrame(frame.offsetBy(dx: 40, dy: 0), display: false)
+            p.orderFrontRegardless()
+        }
+        if animated {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.25
                 p.animator().setFrame(frame, display: true)
                 p.animator().alphaValue = 1
             }
+        } else {
+            p.setFrame(frame, display: true); p.alphaValue = 1
         }
     }
 
@@ -658,6 +804,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
+
+    // MARK: dashboard
+
+    lazy var dashboard = DashboardController(app: self)
+    @objc func showDashboard() { dashboard.show() }
+    @objc func newAgent() { dashboard.show(); dashboard.newAgent() }
 
     // MARK: menu
 
@@ -684,10 +836,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(clear)
         }
         menu.addItem(.separator())
-        if !pins.isEmpty {
-            let back = NSMenuItem(title: "Put all bubbles back in the corner", action: #selector(unpinAll), keyEquivalent: "")
-            back.target = self
-            menu.addItem(back)
+        let dash = NSMenuItem(title: "Dashboard…", action: #selector(showDashboard), keyEquivalent: "d")
+        dash.target = self
+        menu.addItem(dash)
+        let new = NSMenuItem(title: "New Agent…", action: #selector(newAgent), keyEquivalent: "n")
+        new.target = self
+        menu.addItem(new)
+        menu.addItem(.separator())
+        menu.addItem(allInOfficeItem())
+        if officeAnchor != nil {
+            let home = NSMenuItem(title: "Put the office back in the corner", action: #selector(resetOffice), keyEquivalent: "")
+            home.target = self
+            menu.addItem(home)
         }
         let toggle = NSMenuItem(title: "Show floating agents", action: #selector(toggleOverlays), keyEquivalent: "")
         toggle.target = self
@@ -714,6 +874,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+// Hidden test mode: ClaudeWaiting --snapshot-dashboard out.png renders the dashboard to a PNG and exits.
+if let i = CommandLine.arguments.firstIndex(of: "--snapshot-dashboard"), i + 1 < CommandLine.arguments.count {
+    let app = AppDelegate()
+    let d = DashboardController(app: app)
+    d.reload()
+    if !d.rows.isEmpty { d.sessionsTable.selectRowIndexes([0], byExtendingSelection: false); d.updateHistory() }
+    let v = d.window!.contentView!
+    v.layoutSubtreeIfNeeded()
+    if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    }
+    exit(0)
+}
+
 // Hidden test mode: ClaudeWaiting --snapshot out.png renders sample bubbles to a PNG and exits.
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
     // (title, body, kind, request)
@@ -737,19 +912,21 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     hovered.body.stringValue = "Bash: Run the unit tests"; hovered.kind = "permission"; hovered.request = "r1"
     hovered.expanded = true; hovered.mascot.phase = 1
     views.append(hovered)
-    let total = views.reduce(12) { $0 + $1.wantedSize.height + 8 } + 14
-    let canvas = NSView(frame: NSRect(x: 0, y: 0, width: AgentPanel.width + 20, height: total))
+    let pills = Array(views.dropLast())
+    let width = AgentPanel.width + 20
+    let (officeFrame, pillFrames) = Office.layout(anchor: NSPoint(x: width - 10, y: 10), sizes: pills.map(\.wantedSize),
+                                                  pillWidths: pills.map(\.pillSize.width))
+    let total = officeFrame.maxY + 18 + hovered.wantedSize.height + 10
+    let canvas = NSView(frame: NSRect(x: 0, y: 0, width: width, height: total))
     canvas.wantsLayer = true
     canvas.layer?.backgroundColor = NSColor(white: 0.85, alpha: 1).cgColor
-    var y: CGFloat = 10
-    for (n, v) in views.enumerated() {
-        if n == views.count - 1 { y += 14 }   // gap before the hovered example
-        let sz = v.wantedSize
-        v.frame = NSRect(x: canvas.bounds.width - 10 - sz.width, y: y, width: sz.width, height: sz.height)
-        y += sz.height + 8
-        canvas.addSubview(v)
-        v.layoutSubtreeIfNeeded()
-    }
+    let building = OfficeView(frame: officeFrame)
+    canvas.addSubview(building)
+    for (v, f) in zip(pills, pillFrames) { v.frame = f; canvas.addSubview(v); v.layoutSubtreeIfNeeded() }
+    let hs = hovered.wantedSize
+    hovered.frame = NSRect(x: width - 10 - hs.width, y: officeFrame.maxY + 18, width: hs.width, height: hs.height)
+    canvas.addSubview(hovered)
+    hovered.layoutSubtreeIfNeeded()
     let rep = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds)!
     canvas.cacheDisplay(in: canvas.bounds, to: rep)
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))

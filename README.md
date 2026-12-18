@@ -13,11 +13,11 @@ Each session gets a small pixel mascot in its own color. The color stays the sam
 | Types at a keyboard, with a thought bubble | Claude is working |
 | Rests, with a green check in a speech bubble | Claude is done and waiting for your next message |
 
-Bubbles stay small. Hover over one to see the folder name and the full message.
+Bubbles stay small and sit together in a little office building. Hover over one to see the folder name and the full message.
 
 You can answer permission requests from the bubble. You don't have to switch back to Claude.
 
-There is also a menu bar icon that counts the sessions that need you.
+There is also a menu bar icon that counts the sessions that need you, a dashboard of every session from the last day, and a button to start a new agent.
 
 Not made by or affiliated with Anthropic.
 
@@ -57,11 +57,25 @@ This removes the app, the hook script, the login item, and only this project's h
 
 - Hover over a bubble to see the folder name and the full message.
 - Click a bubble to open that session in the Claude app. For terminal sessions, it brings Claude to the front.
-- Drag a bubble to move it. It stays where you put it, even after a restart. New bubbles still stack in the bottom-right corner.
-- Right-click a bubble to change its color or put it back in the corner.
+- Drag the office to move all the bubbles in it at once.
+- Drag a bubble out of the office to move it on its own. It stays where you put it, even after a restart. To put it back, drag it onto the office. The office lights up when it will go inside.
+- Hover over the office door and it slides open. Click it to call every bubble back inside.
+- Click the office roof to close the office. It shrinks to a small building that hides the bubbles inside, with a lit window in each bubble's color and a red badge counting the ones that need you. Click the roof again to open it.
+- Right-click a bubble to change its color or put it back in the office. Right-click the office to put it back in the corner.
+- New bubbles always start in the office.
 - Click **×** to dismiss a bubble. It shows when you hover.
 - Click **Allow** or **Deny** to answer a permission request. The buttons show when you hover.
-- Use the menu bar icon to see all sessions, clear them, put all bubbles back in the corner, or turn off the bubbles or the working bubbles.
+- Use the menu bar icon to see all sessions, clear them, put all agents in the office, or turn off the bubbles or the working bubbles.
+
+### Dashboard
+
+Choose **Dashboard…** from the menu bar icon. It lists every session from the last 24 hours, with what it's doing and how long it has been in that state. Sessions that need you are at the top. Select a session to see its history. Double-click it, or click **Open Session**, to go to it.
+
+### Start a new agent
+
+Click **New Agent…** in the dashboard or the menu bar. Pick a folder, type the task, and click **Start**. A new session opens in the Claude app with your task filled in. Press send in Claude to start it.
+
+The folder list shows the folders your sessions used this week. Choose **Choose a folder…** for any other.
 
 ## How it works
 
@@ -75,7 +89,7 @@ Claude Code runs the hook script at these points:
 | `Stop` | Done |
 | `SessionEnd` | Removes the session |
 
-The script writes one small JSON file per session to `~/.claude/waiting/`. The app checks that folder every second.
+The script writes one small JSON file per session to `~/.claude/waiting/`. The app checks that folder every second. It also adds a line to `~/.claude/waiting/history.jsonl` each time a session changes, for the dashboard.
 
 When you click Allow or Deny, the app writes your answer to a file. The waiting hook reads it and passes it back to Claude Code. If you don't click within 60 seconds, the request goes to the normal prompt in Claude. To change the wait, edit `WAIT_SECS` in `~/.claude/menubar/waiting-hook.sh`.
 
@@ -83,13 +97,15 @@ When you click Allow or Deny, the app writes your answer to a file. The waiting 
 
 Everything stays on your Mac. The app makes no network requests.
 
-The state files hold the folder name, Claude's notification text, tool names, and a short summary of what a tool asks to do (a Bash command or its description, or a file name). Your prompts are never saved. Files older than 12 hours are deleted.
+The state files hold the folder name, Claude's notification text, tool names, and a short summary of what a tool asks to do (a Bash command or its description, or a file name). Your prompts are never saved. Session files older than 12 hours are deleted. History older than 7 days is deleted. The task you type in **New Agent** goes only to the Claude app, and is not saved.
 
 ## Limitations
 
 - While a permission bubble is waiting, the prompt in Claude may not show until you click or the 60 seconds run out.
 - You can't type replies, answer Claude's questions, or approve plans from a bubble. Claude Code has no supported way for an outside app to do that. These bubbles raise a hand but have no buttons.
-- New bubbles appear on your main display. You can drag them to another display.
+- The office starts on your main display. You can drag it, or any bubble, to another display.
+- The dashboard can't stop a session or send it a message. Do that in Claude.
+- New Agent fills in the task, but you press send in Claude.
 
 ## Troubleshooting
 
