@@ -11,6 +11,7 @@ struct Waiting {
     let since: Double     // when this session's entry first appeared; keeps bubble order stable
     let request: String?  // set while a permission request is waiting for Allow/Deny
     let detail: String?   // short summary of what the tool wants to do
+    let host: String?     // the desktop app's session id (local_...), if the session runs there
     var id: String { file.lastPathComponent }
     var sessionId: String { file.deletingPathExtension().lastPathComponent }
 }
@@ -25,6 +26,16 @@ let palette: [(name: String, color: NSColor)] = [
     ("Yellow", rgb(0.88, 0.70, 0.20)), ("Red", rgb(0.85, 0.30, 0.30)), ("Gray", rgb(0.55, 0.58, 0.62)),
     ("Brown", rgb(0.62, 0.45, 0.32)),
 ]
+
+// Opens the session in the Claude desktop app when we know its id, otherwise just brings Claude forward.
+func openSession(_ host: String?) {
+    if let host, host.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil,
+       let url = URL(string: "claude://code/continue?session=\(host)") {
+        NSWorkspace.shared.open(url)
+    } else {
+        openClaudeApp()
+    }
+}
 
 func openClaudeApp() {
     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
@@ -131,6 +142,7 @@ final class AgentView: NSView {
     }
     var onRightClick: (NSEvent) -> Void = { _ in }
     var request: String?            // permission request this bubble can answer
+    var host: String?               // desktop session to open on click
     var onClick: () -> Void = {}
     var onClose: () -> Void = {}
     var onDecision: (String) -> Void = { _ in }
@@ -327,7 +339,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                ts: ts,
                                since: (j["since"] as? Double) ?? ts,
                                request: j["request"] as? String,
-                               detail: j["detail"] as? String))
+                               detail: j["detail"] as? String,
+                               host: j["host_session"] as? String))
         }
         return out.sorted { $0.since < $1.since }
     }
@@ -369,7 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let existing = panels[s.id] { p = existing } else {
                 p = AgentPanel()
                 let file = s.file
-                p.view.onClick = { openClaudeApp() }
+                p.view.onClick = { [weak p] in openSession(p?.view.host) }
                 p.view.onClose = { [weak self] in try? FileManager.default.removeItem(at: file); self?.refresh() }
                 let sid = s.sessionId
                 p.view.onDecision = { [weak self, weak p] d in
@@ -391,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             let label = ["done": "Done", "permission": "Needs permission", "working": "Working"][s.kind] ?? "Needs you"
             p.view.title.stringValue = s.project
+            p.view.host = s.host
             if p.view.status.stringValue != label { p.view.status.stringValue = label; p.view.needsLayout = true; changed = true }
             let newRequest = s.kind == "permission" ? s.request : nil
             if p.view.request != newRequest || p.view.kind != s.kind {
@@ -514,8 +528,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let mins = Int((now - s.ts) / 60)
                 let age = mins < 1 ? "just now" : "\(mins)m ago"
                 let mi = NSMenuItem(title: "\(icon)  \(s.project) — \(s.message)  (\(age))",
-                                    action: #selector(openClaude), keyEquivalent: "")
+                                    action: #selector(openItem(_:)), keyEquivalent: "")
                 mi.target = self
+                mi.representedObject = s.host
                 menu.addItem(mi)
             }
             menu.addItem(.separator())
@@ -539,6 +554,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openClaude() { openClaudeApp() }
+    @objc func openItem(_ sender: NSMenuItem) { openSession(sender.representedObject as? String) }
     @objc func toggleOverlays() { overlaysOn.toggle(); refresh() }
     @objc func toggleWorking() { workingOn.toggle(); refresh() }
     @objc func clearAll() {

@@ -21,9 +21,11 @@ if [ -f "$file" ]; then
 fi
 
 write() { # $1 kind, $2 message; optional env REQ (request id) and DETAIL
+  # host_session: the Claude desktop app's id for this session, so a click can open it.
   printf '%s' "$input" | jq -c --arg kind "$1" --arg msg "$2" --argjson ts "$now" --argjson since "$since" \
-    --arg req "${REQ:-}" --arg detail "${DETAIL:-}" \
+    --arg req "${REQ:-}" --arg detail "${DETAIL:-}" --arg host "${CLAUDE_CODE_HOST_SESSION_ID:-}" \
     '{session_id, cwd: (.cwd // ""), kind: $kind, message: $msg, ts: $ts, since: $since}
+     + (if $host != "" then {host_session: $host} else {} end)
      + (if $req != "" then {request: $req} else {} end)
      + (if $detail != "" then {detail: $detail} else {} end)' > "$file.tmp" && mv "$file.tmp" "$file"
 }
