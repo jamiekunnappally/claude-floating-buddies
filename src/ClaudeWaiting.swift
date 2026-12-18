@@ -113,6 +113,32 @@ final class MascotView: NSView {
     }
 }
 
+// MARK: - Thought bubble (shown in the pill while Claude works)
+
+final class ThoughtView: NSView {
+    static let size = NSSize(width: 38, height: 26)
+    var phase: CGFloat = 0
+    var color = claudeOrange
+
+    override func draw(_ dirtyRect: NSRect) {
+        let fill = NSColor(white: 0.5, alpha: 0.12), line = NSColor.separatorColor
+        // Two small puffs trailing down toward the mascot, then the cloud.
+        let puffs = [NSRect(x: 0, y: 1, width: 4, height: 4), NSRect(x: 4, y: 5, width: 6, height: 6)]
+        let cloud = NSBezierPath(roundedRect: NSRect(x: 8, y: 8, width: 29, height: 17), xRadius: 8.5, yRadius: 8.5)
+        for r in puffs {
+            let p = NSBezierPath(ovalIn: r)
+            fill.setFill(); p.fill(); line.setStroke(); p.lineWidth = 1; p.stroke()
+        }
+        fill.setFill(); cloud.fill(); line.setStroke(); cloud.lineWidth = 1; cloud.stroke()
+        // Three dots; one at a time lights up in the session's color.
+        let active = Int(phase / 5) % 3
+        for i in 0..<3 {
+            (i == active ? color : NSColor.tertiaryLabelColor).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 14 + CGFloat(i) * 6.5, y: 14.5, width: 4, height: 4)).fill()
+        }
+    }
+}
+
 // MARK: - One floating agent bubble
 
 final class AgentView: NSView {
@@ -133,9 +159,12 @@ final class AgentView: NSView {
         }
     }
     var tint = claudeOrange { didSet { applyTint() } }
+    let thought = ThoughtView(frame: NSRect(origin: .zero, size: ThoughtView.size))
     func applyTint() {
         mascot.color = tint
         mascot.needsDisplay = true
+        thought.color = tint
+        thought.needsDisplay = true
         status.textColor = (kind == "done" || kind == "working") ? .secondaryLabelColor : tint
         allow.bezelColor = tint
         needsDisplay = true
@@ -151,6 +180,7 @@ final class AgentView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         addSubview(mascot)
+        addSubview(thought)
 
         title.font = .boldSystemFont(ofSize: 12)
         title.lineBreakMode = .byTruncatingMiddle   // long folder names keep their start and end
@@ -190,10 +220,14 @@ final class AgentView: NSView {
         status.sizeToFit()
         let sw = status.frame.width
         for v in [title, body, close] as [NSView] { v.isHidden = !expanded }
+        let thinking = !expanded && kind == "working"
+        thought.isHidden = !thinking
+        status.isHidden = thinking
         if !expanded {
-            // Pill: just the mascot and its status.
+            // Pill: the mascot and its status, or a thought bubble while Claude works.
             mascot.frame.origin = NSPoint(x: 9, y: (h - MascotView.size.height) / 2)
             status.frame = NSRect(x: 54, y: (h - 16) / 2, width: sw, height: 16)
+            thought.frame.origin = NSPoint(x: 50, y: (h - ThoughtView.size.height) / 2 + 3)
             allow.isHidden = true; deny.isHidden = true
             return
         }
@@ -214,6 +248,7 @@ final class AgentView: NSView {
     static let pillHeight: CGFloat = 44
     var wantedSize: NSSize {
         if !expanded {
+            if kind == "working" { return NSSize(width: 50 + ThoughtView.size.width + 12, height: AgentView.pillHeight) }
             let sw = status.attributedStringValue.size().width
             return NSSize(width: ceil(54 + sw + 16), height: AgentView.pillHeight)
         }
@@ -575,6 +610,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.phase = tick * 0.35 + CGFloat(i)          // offset so they don't hop in sync
             m.blink = Int(tick + CGFloat(i * 17)) % 70 < 2  // occasional blink
             m.needsDisplay = true
+            if !p.view.thought.isHidden {
+                p.view.thought.phase = tick + CGFloat(i * 3)
+                p.view.thought.needsDisplay = true
+            }
         }
     }
 
