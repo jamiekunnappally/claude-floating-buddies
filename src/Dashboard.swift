@@ -23,7 +23,8 @@ struct SessionRow {
     var app: String? = nil
 }
 
-let statusLabels = ["input": "Needs you", "permission": "Needs permission", "working": "Working",
+let statusLabels = ["input": "Needs you", "permission": "Needs permission", "question": "Question", "plan": "Plan to review",
+                    "working": "Working",
                     "done": "Done", "ended": "Ended"]
 
 func historyURL(_ dir: URL) -> URL { dir.appendingPathComponent("history.jsonl") }
@@ -198,7 +199,7 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
             bySession[k]?.kind = "ended"; bySession[k]?.stateSince = nil
         }
 
-        let rank = ["permission": 0, "input": 1, "working": 2, "done": 3, "ended": 4]
+        let rank = ["permission": 0, "question": 0, "plan": 0, "input": 1, "working": 2, "done": 3, "ended": 4]
         let selected = sessionsTable.selectedRow >= 0 && sessionsTable.selectedRow < rows.count
             ? rows[sessionsTable.selectedRow].session : nil
         rows = bySession.values.sorted {
@@ -258,7 +259,7 @@ final class DashboardController: NSWindowController, NSWindowDelegate, NSTableVi
             switch id {
             case "status":
                 text = statusLabels[r.kind] ?? r.kind
-                if r.kind == "input" || r.kind == "permission" { color = .systemOrange }
+                if ["input", "permission", "question", "plan"].contains(r.kind) { color = .systemOrange }
                 if r.kind == "ended" { color = .secondaryLabelColor }
             case "folder": text = app?.displayName(session: r.session, project: folderName(r.cwd)) ?? folderName(r.cwd)
             case "detail": text = r.message; color = .secondaryLabelColor

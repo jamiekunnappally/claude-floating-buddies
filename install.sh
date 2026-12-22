@@ -61,6 +61,8 @@ jq --arg h "$HOOK" '
   def ours: (.hooks // []) | any(.command | tostring | contains("waiting-hook.sh"));
   def add(ev; arg; t): .hooks[ev] = ((.hooks[ev] // []) | map(select(ours | not)))
       + [{hooks: [{type: "command", command: "\($h) \(arg)", timeout: t}]}];
+  def addm(ev; m; arg; t): .hooks[ev] = ((.hooks[ev] // []) | map(select(ours | not)))
+      + [{matcher: m, hooks: [{type: "command", command: "\($h) \(arg)", timeout: t}]}];
   .hooks = (.hooks // {})
   | add("Notification"; "notify"; 5)
   | add("PermissionRequest"; "permission"; 75)
@@ -68,6 +70,7 @@ jq --arg h "$HOOK" '
   | add("UserPromptSubmit"; "working"; 5)
   | add("PostToolUse"; "working"; 5)
   | add("SessionEnd"; "clear"; 5)
+  | addm("PreToolUse"; "AskUserQuestion|ExitPlanMode"; "question"; 75)
 ' "$SETTINGS" > "$SETTINGS.tmp" && mv "$SETTINGS.tmp" "$SETTINGS"
 
 pkill -x ClaudeBuddies 2>/dev/null || true

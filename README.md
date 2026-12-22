@@ -8,14 +8,16 @@ Each session gets a small pixel mascot in its own color. The color stays the sam
 
 | Mascot | Meaning |
 | --- | --- |
-| Raises and waves its hand | The session needs you, for example to answer a question |
+| Raises and waves its hand | The session needs you |
 | Raises its hand, with Allow and Deny buttons | The session wants permission to use a tool |
+| Raises its hand, with a button for each answer | Claude is asking you a question |
+| Raises its hand, with Approve plan and Keep planning | Claude has a plan for you to review |
 | Types at a keyboard, with a thought bubble | Claude is working |
 | Rests, with a green check in a speech bubble | Claude is done and waiting for your next message |
 
 Bubbles stay small and sit together in a little office building. Hover over one to see the folder name and the full message.
 
-You can answer permission requests from the bubble. You don't have to switch back to Claude.
+You can answer permission requests, answer Claude's questions, and approve plans from the bubble. You don't have to switch back to Claude.
 
 There is also a menu bar icon that counts the sessions that need you, a dashboard of every session from the last day, and a button to start a new buddy.
 
@@ -67,6 +69,8 @@ This removes the app, the hook script, the login item, and only this project's h
 - The office's home is the bottom-right corner of your main display. To change it, choose **Home corner** from the office's right-click menu or the menu bar, then pick any corner. **Send the office home** puts it back there after you've moved it.
 - Click **×** to dismiss a bubble. It shows when you hover.
 - Click **Allow** or **Deny** to answer a permission request. The buttons show when you hover.
+- When Claude asks a question, hover over the bubble and click an answer. If Claude asks more than one, the next question shows after you answer.
+- When Claude has a plan ready, click **Approve plan** to let Claude start, or **Keep planning** to tell Claude you want changes. To read the plan first, click the bubble. That sends the plan to Claude so you can review it there.
 - Use the menu bar icon to see all sessions, clear them, put all buddies in the office, or turn off the bubbles or the working bubbles.
 
 ### Dashboard
@@ -87,24 +91,26 @@ Claude Code runs the hook script at these points:
 | --- | --- |
 | `UserPromptSubmit`, `PostToolUse` | Working |
 | `PermissionRequest` | Needs permission, then waits for Allow or Deny |
+| `PreToolUse`, for questions and plans only | Question or plan, then waits for your answer |
 | `Notification` | Needs you |
 | `Stop` | Done |
 | `SessionEnd` | Removes the session |
 
 The script writes one small JSON file per session to `~/.claude/waiting/`. The app checks that folder every second. It also adds a line to `~/.claude/waiting/history.jsonl` each time a session changes, for the dashboard.
 
-When you click Allow or Deny, the app writes your answer to a file. The waiting hook reads it and passes it back to Claude Code. If you don't click within 60 seconds, the request goes to the normal prompt in Claude. To change the wait, edit `WAIT_SECS` in `~/.claude/menubar/waiting-hook.sh`.
+When you click Allow or Deny, the app writes your answer to a file. The waiting hook reads it and passes it back to Claude Code. Questions and plans work the same way. If you don't click within 60 seconds, the request goes to the normal prompt in Claude. To change the wait, edit `WAIT_SECS` in `~/.claude/menubar/waiting-hook.sh`.
 
 ## Privacy
 
 Everything stays on your Mac. The app makes no network requests.
 
-The state files hold the folder name, Claude's notification text, tool names, and a short summary of what a tool asks to do (a Bash command or its description, or a file name). Your prompts are never saved. Session files older than 12 hours are deleted. History older than 7 days is deleted. The task you type in **New Buddy** goes only to the Claude app, and is not saved.
+The state files hold the folder name, Claude's notification text, tool names, a short summary of what a tool asks to do (a Bash command or its description, or a file name), and the text and answer choices of any question Claude asks you. Your prompts are never saved. Session files older than 12 hours are deleted. History older than 7 days is deleted. The task you type in **New Buddy** goes only to the Claude app, and is not saved.
 
 ## Limitations
 
-- While a permission bubble is waiting, the prompt in Claude may not show until you click or the 60 seconds run out.
-- You can't type replies, answer Claude's questions, or approve plans from a bubble. Claude Code has no supported way for an outside app to do that. These bubbles raise a hand but have no buttons.
+- While a permission, question, or plan bubble is waiting, the prompt in Claude may not show until you click or the 60 seconds run out.
+- You can only pick one of Claude's answers. To type your own answer, or for questions where you can pick more than one answer, use Claude.
+- You can't send Claude a new message from a bubble. That includes the suggested replies the Claude app shows at the end of a turn. Claude Code has no supported way for an outside app to do that.
 - The office's home is on your main display. You can drag it, or any bubble, to another display.
 - The dashboard can't stop a session or send it a message. Do that in Claude.
 - New Buddy fills in the task, but you press send in Claude.

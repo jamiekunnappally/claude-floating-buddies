@@ -1,6 +1,6 @@
 #!/bin/bash
 # Records what each Claude Code session is doing, for the menu bar badge and floating buddies.
-# Usage (from hooks): waiting-hook.sh notify|permission|stop|working|clear   (hook JSON on stdin)
+# Usage (from hooks): waiting-hook.sh notify|permission|question|stop|working|clear   (hook JSON on stdin)
 # State: one JSON file per session in ~/.claude/waiting/<session_id>.json
 # History: one line per change in ~/.claude/waiting/history.jsonl, for the dashboard (the app keeps 7 days).
 # Stored: folder name, Claude's notification text, tool names, and a short summary of what a tool asks
@@ -31,11 +31,13 @@ write() { # $1 kind, $2 message; optional env REQ (request id) and DETAIL
   printf '%s' "$input" | jq -c --arg kind "$1" --arg msg "$2" --argjson ts "$now" --argjson since "$since" \
     --argjson state_since "$state_since" \
     --arg req "${REQ:-}" --arg detail "${DETAIL:-}" --arg host "${CLAUDE_CODE_HOST_SESSION_ID:-}" --arg app "$term_app" \
+    --argjson questions "${QJSON:-null}" \
     '{session_id, cwd: (.cwd // ""), kind: $kind, message: $msg, ts: $ts, since: $since, state_since: $state_since}
      + (if $host != "" then {host_session: $host} else {} end)
      + (if $app != "" then {term_app: $app} else {} end)
      + (if $req != "" then {request: $req} else {} end)
-     + (if $detail != "" then {detail: $detail} else {} end)' > "$file.tmp" && mv "$file.tmp" "$file"
+     + (if $detail != "" then {detail: $detail} else {} end)
+     + (if $questions != null then {questions: $questions} else {} end)' > "$file.tmp" && mv "$file.tmp" "$file"
   jq -c '{ts, session_id, cwd, kind, message} + (if .host_session then {host_session} else {} end)
          + (if .term_app then {term_app} else {} end)
          + (if .detail then {detail} else {} end)' "$file" >> "$history"
@@ -110,6 +112,62 @@ case "$1" in
     # No click: hand back to the normal prompt in the Claude app.
     now=$(date +%s)
     write input "Waiting for you in the Claude app ($tool)" ;;
+  question)
+    # PreToolUse for AskUserQuestion and ExitPlanMode: offer the choices in the bubble, and answer for you if you click one.
+    # With no click in time, print nothing, so Claude asks you in the app as usual.
+    tool=$(printf '%s' "$input" | jq -r '.tool_name // empty')
+    REQ="$now-$$"
+    answer="$dir/$sid.answer"
+    rm -f "$answer"
+    if [ "$tool" = "AskUserQuestion" ]; then
+      # Buttons only for single-choice questions. Questions where you can pick several go to the app.
+      ok=$(printf '%s' "$input" | jq '(.tool_input.questions // []) | length > 0 and all(.multiSelect != true)')
+      [ "$ok" = "true" ] || exit 0
+      QJSON=$(printf '%s' "$input" | jq -c '[.tool_input.questions[] | {question, header: (.header // ""), options: [.options[].label]}]')
+      first=$(printf '%s' "$input" | jq -r '.tool_input.questions[0].question | .[0:300]')
+      REQ=$REQ QJSON=$QJSON write question "$first"
+    elif [ "$tool" = "ExitPlanMode" ]; then
+      REQ=$REQ write plan "Claude has a plan for you to review"
+    else
+      exit 0
+    fi
+
+    # Wait for a click. The app writes {"request": ..., "decision": "answer"|"approve"|"keep"|"app", "answers": {...}}.
+    for _ in $(seq 1 $((WAIT_SECS * 2))); do
+      sleep 0.5
+      [ -f "$answer" ] || continue
+      got=$(jq -r --arg r "$REQ" 'select(.request == $r) | .decision' "$answer" 2>/dev/null)
+      [ -z "$got" ] && continue
+      now=$(date +%s)
+      case "$got" in
+        answer)
+          # Only answers that match the options Claude offered.
+          answers=$(jq -c '.answers // {}' "$answer")
+          rm -f "$answer"
+          valid=$(printf '%s' "$input" | jq --argjson a "$answers" '
+            [.tool_input.questions[] | . as $q | ($a[$q.question] // null) as $v | $v != null and ([$q.options[].label] | index($v)) != null] | all')
+          [ "$valid" = "true" ] || { write input "Waiting for you in the Claude app"; exit 0; }
+          write working "Answered from the bubble"
+          printf '%s' "$input" | jq -c --argjson a "$answers" \
+            '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: (.tool_input + {answers: $a})}}' ;;
+        approve)
+          rm -f "$answer"
+          write working "Plan approved from the bubble"
+          printf '%s' "$input" | jq -c '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: .tool_input}}' ;;
+        keep)
+          rm -f "$answer"
+          write working "Kept planning, from the bubble"
+          echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"The user chose to keep planning. Ask them what they would like to change."}}' ;;
+        *)
+          rm -f "$answer"   # "app": answer in Claude instead
+          write input "Waiting for you in the Claude app" ;;
+      esac
+      exit 0
+    done
+    # No click: Claude asks in the app as usual.
+    now=$(date +%s)
+    write input "Waiting for you in the Claude app"
+    exit 0 ;;
   stop)
     write done "Finished, waiting for you" ;;
   working)

@@ -15,8 +15,16 @@ struct Waiting {
     let stateSince: Double  // when the session entered its current state
     var cwd: String = ""
     var termApp: String? = nil  // terminal sessions: the bundle id of the app they run in
+    var questions: [Question] = []  // a question Claude is asking, with its options
     var id: String { file.lastPathComponent }
     var sessionId: String { file.deletingPathExtension().lastPathComponent }
+}
+
+// One of Claude's multiple-choice questions, as the hook recorded it.
+struct Question: Equatable {
+    let text: String
+    let header: String
+    let options: [String]
 }
 
 let claudeOrange = NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1)
@@ -221,7 +229,14 @@ final class AgentView: NSView {
     var onClick: () -> Void = {}
     var onClose: () -> Void = {}
     var onDecision: (String) -> Void = { _ in }
-    var showButtons: Bool { request != nil && kind == "permission" }
+    // Questions: one button per option, one question at a time. Plans: Approve plan / Keep planning (the allow/deny buttons).
+    var onAnswers: ([String: String]) -> Void = { _ in }
+    var questions: [Question] = [] { didSet { if questions != oldValue { qIndex = 0; collected = [:]; rebuildOptions() } } }
+    private var qIndex = 0
+    private var collected: [String: String] = [:]
+    private var optionButtons: [NSButton] = []
+    var asking: Bool { request != nil && kind == "question" && qIndex < questions.count }
+    var showButtons: Bool { request != nil && (kind == "permission" || kind == "plan") }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -267,6 +282,7 @@ final class AgentView: NSView {
         status.sizeToFit()
         let sw = status.frame.width
         for v in [title, body, close] as [NSView] { v.isHidden = !expanded }
+        for b in optionButtons { b.isHidden = !expanded || !asking }
         let thinking = !expanded && kind == "working"
         let finished = !expanded && kind == "done"
         thought.isHidden = !thinking
@@ -301,11 +317,78 @@ final class AgentView: NSView {
         close.frame = NSRect(x: w - 22, y: h - 22, width: 16, height: 16)
         allow.isHidden = !showButtons
         deny.isHidden = !showButtons
-        deny.frame = NSRect(x: w - 12 - 72, y: 10, width: 72, height: 24)
-        allow.frame = NSRect(x: w - 12 - 72 - 8 - 72, y: 10, width: 72, height: 24)
+        let bw: CGFloat = kind == "plan" ? 110 : 72
+        deny.frame = NSRect(x: w - 12 - bw, y: 10, width: bw, height: 24)
+        allow.frame = NSRect(x: w - 12 - bw - 8 - bw, y: 10, width: bw, height: 24)
+        // A question: its text (up to three lines) under the title, then a button per option.
+        body.maximumNumberOfLines = asking ? 3 : 1
+        body.lineBreakMode = asking ? .byWordWrapping : .byTruncatingTail
+        if asking {
+            let bh = questionTextHeight(width: w - 66)
+            body.frame = NSRect(x: 56, y: h - 34 - bh, width: w - 66, height: bh)
+            var y = body.frame.minY - 8 - 24
+            for b in optionButtons {
+                b.isHidden = false
+                b.frame = NSRect(x: 56, y: y, width: w - 56 - 12, height: 24)
+                y -= 24 + 6
+            }
+        } else {
+            optionButtons.forEach { $0.isHidden = true }
+        }
     }
 
-    func resetButtons() { allow.isEnabled = true; deny.isEnabled = true }
+    // Height of the question text, wrapped to the bubble's width, up to three lines.
+    func questionTextHeight(width: CGFloat) -> CGFloat {
+        let font = body.font ?? .systemFont(ofSize: 12)
+        let r = (body.stringValue as NSString).boundingRect(with: NSSize(width: width - 4, height: 1000),
+                                                             options: [.usesLineFragmentOrigin], attributes: [.font: font])
+        let line = ceil(font.ascender - font.descender + font.leading)
+        return min(ceil(r.height), 3 * line) + 2
+    }
+
+    func rebuildOptions() {
+        optionButtons.forEach { $0.removeFromSuperview() }
+        optionButtons = []
+        guard qIndex < questions.count else { return }
+        let q = questions[qIndex]
+        body.stringValue = q.text
+        status.stringValue = questions.count > 1 ? "Question \(qIndex + 1) of \(questions.count)" : "Question"
+        for (i, label) in q.options.enumerated() {
+            let b = NSButton(title: label, target: self, action: #selector(optionTapped(_:)))
+            b.bezelStyle = .rounded
+            b.controlSize = .small
+            b.font = .systemFont(ofSize: 11, weight: .medium)
+            b.tag = i
+            b.lineBreakMode = .byTruncatingTail
+            b.toolTip = label
+            b.isHidden = !expanded
+            addSubview(b)
+            optionButtons.append(b)
+        }
+        needsLayout = true
+    }
+
+    @objc func optionTapped(_ sender: NSButton) {
+        guard qIndex < questions.count else { return }
+        let q = questions[qIndex]
+        collected[q.text] = q.options[sender.tag]
+        qIndex += 1
+        if qIndex < questions.count {
+            rebuildOptions()
+            onResize()
+        } else {
+            optionButtons.forEach { $0.isEnabled = false }
+            body.stringValue = "Answered \"\(q.options[sender.tag])\", sending to Claude…"
+            onAnswers(collected)
+        }
+    }
+    var onResize: () -> Void = {}
+
+    func resetButtons() {
+        allow.isEnabled = true; deny.isEnabled = true
+        allow.title = kind == "plan" ? "Approve plan" : "Allow"
+        deny.title = kind == "plan" ? "Keep planning" : "Deny"
+    }
 
     // Size this bubble wants: a small pill, or the full card while hovered.
     static let pillHeight: CGFloat = 44
@@ -327,6 +410,11 @@ final class AgentView: NSView {
         // Wide enough for the whole title, from 340 up to 480 points. Longer titles are cut at the end.
         let need = 56 + ceil(title.attributedStringValue.size().width) + 6 + ceil(status.attributedStringValue.size().width) + 26
         let width = max(min(AgentPanel.maxWidth, max(AgentPanel.width, need)), stretchTo ?? 0)
+        if asking {
+            let text = questionTextHeight(width: width - 66)
+            let n = CGFloat(optionButtons.count)
+            return NSSize(width: width, height: 34 + text + 8 + n * 24 + max(0, n - 1) * 6 + 12)
+        }
         return NSSize(width: width, height: showButtons ? AgentView.buttonsHeight : AgentView.plainHeight)
     }
 
@@ -365,7 +453,7 @@ final class AgentView: NSView {
     // Buttons get their clicks; everywhere else counts as "open Claude".
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        for b in [close, allow, deny] where !b.isHidden && b.frame.contains(local) { return b }
+        for b in [close, allow, deny] + optionButtons where !b.isHidden && b.frame.contains(local) { return b }
         return bounds.contains(local) ? self : nil
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -402,8 +490,13 @@ final class AgentView: NSView {
     @objc func denyTapped() { decide("deny") }
     func decide(_ d: String) {
         allow.isEnabled = false; deny.isEnabled = false
-        body.stringValue = d == "allow" ? "Allowed, sending to Claude…" : "Denied, sending to Claude…"
-        onDecision(d)
+        if kind == "plan" {
+            body.stringValue = d == "allow" ? "Plan approved, sending to Claude…" : "Keeping on planning, sending to Claude…"
+            onDecision(d == "allow" ? "approve" : "keep")
+        } else {
+            body.stringValue = d == "allow" ? "Allowed, sending to Claude…" : "Denied, sending to Claude…"
+            onDecision(d)
+        }
     }
 }
 
@@ -480,7 +573,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                host: j["host_session"] as? String,
                                stateSince: (j["state_since"] as? Double) ?? ts,
                                cwd: cwd,
-                               termApp: j["term_app"] as? String))
+                               termApp: j["term_app"] as? String,
+                               questions: ((j["questions"] as? [[String: Any]]) ?? []).compactMap { q in
+                                   guard let text = q["question"] as? String, let opts = q["options"] as? [String], !opts.isEmpty
+                                   else { return nil }
+                                   return Question(text: text, header: (q["header"] as? String) ?? "", options: Array(opts.prefix(4)))
+                               }))
         }
         return out.sorted { $0.since < $1.since }
     }
@@ -522,13 +620,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let existing = panels[s.id] { p = existing } else {
                 p = AgentPanel()
                 let file = s.file
-                p.view.onClick = { [weak p] in openSession(p?.view.host, app: p?.view.termApp) }
+                let clickSession = s.sessionId
+                p.view.onClick = { [weak self, weak p] in
+                    // A question or plan waiting in the bubble: let it go, so Claude shows it in the app right away.
+                    if let self, let p, let req = p.view.request, p.view.kind == "question" || p.view.kind == "plan" {
+                        self.answer(session: clickSession, request: req, decision: "app")
+                    }
+                    openSession(p?.view.host, app: p?.view.termApp)
+                }
                 p.view.onClose = { [weak self] in try? FileManager.default.removeItem(at: file); self?.refresh() }
                 let sid = s.sessionId
                 p.view.onDecision = { [weak self, weak p] d in
                     guard let self, let req = p?.view.request else { return }
                     self.answer(session: sid, request: req, decision: d)
                 }
+                p.view.onAnswers = { [weak self, weak p] answers in
+                    guard let self, let req = p?.view.request else { return }
+                    self.answer(session: sid, request: req, decision: "answer", answers: answers)
+                }
+                p.view.onResize = { [weak self] in self?.layoutPanels() }
                 p.view.tint = palette[colorIndex(for: sid)].color
                 p.view.onRightClick = { [weak self, weak p] event in
                     guard let self, let p else { return }
@@ -562,24 +672,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 panels[s.id] = p
                 changed = true
             }
-            let label = ["done": "Done", "permission": "Needs permission", "working": "Working"][s.kind] ?? "Needs you"
+            let label = ["done": "Done", "permission": "Needs permission", "working": "Working",
+                         "question": "Question", "plan": "Plan to review"][s.kind] ?? "Needs you"
             p.view.title.stringValue = displayName(session: s.sessionId, project: s.project)
             p.view.host = s.host
             p.view.termApp = s.termApp
             p.view.folder = s.project
-            if p.view.status.stringValue != label { p.view.status.stringValue = label; p.view.needsLayout = true; changed = true }
-            let newRequest = s.kind == "permission" ? s.request : nil
+            if p.view.status.stringValue != label && !(s.kind == "question" && p.view.asking) { p.view.status.stringValue = label; p.view.needsLayout = true; changed = true }
+            let newRequest = ["permission", "question", "plan"].contains(s.kind) ? s.request : nil
             if p.view.request != newRequest || p.view.kind != s.kind {
                 let before = p.wantedSize
                 p.view.request = newRequest
                 p.view.kind = s.kind
                 p.view.resetButtons()
-                p.view.needsLayout = true
-                if p.wantedSize != before { changed = true }
                 // Only overwrite the text when the state changes, so "sending…" stays until the hook answers.
                 p.view.body.stringValue = s.message
+                p.view.questions = s.kind == "question" ? s.questions : []
+                p.view.needsLayout = true
+                if p.wantedSize != before { changed = true }
             }
-            if p.view.allow.isEnabled {
+            if p.view.allow.isEnabled && p.view.kind != "question" {
                 if let tool = s.message.components(separatedBy: "use ").last, s.kind == "permission", let d = s.detail {
                     p.view.body.stringValue = "\(tool): \(d)"
                 } else {
@@ -677,9 +789,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let p = panels["\(session).json"] { p.view.tint = palette[i].color }
     }
 
-    func answer(session: String, request: String, decision: String) {
+    func answer(session: String, request: String, decision: String, answers: [String: String]? = nil) {
         let url = dir.appendingPathComponent("\(session).answer")
-        let data = try? JSONSerialization.data(withJSONObject: ["request": request, "decision": decision])
+        var obj: [String: Any] = ["request": request, "decision": decision]
+        if let answers { obj["answers"] = answers }
+        let data = try? JSONSerialization.data(withJSONObject: obj)
         try? data?.write(to: url, options: .atomic)
     }
 
@@ -911,7 +1025,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             office.view.name = name
             office.view.style = officeStyle
             office.view.windowColors = inside.map { panels[$0]!.view.tint }
-            office.view.needsYou = inside.filter { ["input", "permission"].contains(panels[$0]!.view.kind) }.count
+            office.view.needsYou = inside.filter { ["input", "permission", "question", "plan"].contains(panels[$0]!.view.kind) }.count
             var (frame, frames) = Office.layout(anchor: anchor, sizes: sizes, pillWidths: pills, closed: closed, name: name,
                                                 widthAtLeast: officeW)
             if atHome && officeHome != "bottom-right" {
@@ -1133,6 +1247,18 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     hovered.title.stringValue = "web-app"; hovered.status.stringValue = "Needs permission"
     hovered.body.stringValue = "Bash: Run the unit tests"; hovered.kind = "permission"; hovered.request = "r1"
     hovered.expanded = true; hovered.mascot.phase = 1
+    // CLAUDE_SNAPSHOT_HOVER=question or plan shows that kind of bubble instead.
+    switch ProcessInfo.processInfo.environment["CLAUDE_SNAPSHOT_HOVER"] {
+    case "question":
+        hovered.title.stringValue = "data-pipeline"; hovered.kind = "question"; hovered.request = "r2"
+        hovered.questions = [Question(text: "Which storage format should the nightly export use?", header: "Format",
+                                      options: ["Parquet", "CSV", "Keep both for now"])]
+    case "plan":
+        hovered.title.stringValue = "docs-site"; hovered.kind = "plan"; hovered.request = "r3"
+        hovered.status.stringValue = "Plan to review"; hovered.body.stringValue = "Claude has a plan for you to review"
+        hovered.resetButtons()
+    default: break
+    }
     views.append(hovered)
     let pills = Array(views.dropLast())
     let width = max(AgentPanel.width, hovered.wantedSize.width) + 20
